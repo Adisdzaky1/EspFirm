@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Musik TWS</title>
+<style>
+:root{--bg:#f5f6fb;--card:#fff;--tx:#1b1f2a;--mut:#6b7285;--bd:#e3e6f0;--ac:#4f6bff;--ok:#1f9d55;--er:#d64545}
+@media(prefers-color-scheme:dark){:root{--bg:#12141a;--card:#1b1e27;--tx:#e8eaf0;--mut:#9aa1b5;--bd:#2a2e3b;--ac:#6f86ff;--ok:#3ec77d;--er:#ff7070}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif}
+.w{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 14px;display:flex;justify-content:space-between;align-items:center}
+h1 a{font-size:13px;font-weight:500;color:var(--ac);text-decoration:none}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:14px;margin-bottom:12px}
+.c h2{font-size:13px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+input[type=text],select{width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--bd);background:transparent;color:var(--tx);font:inherit}
+input[type=file]{width:100%;margin:6px 0;font:inherit;color:var(--mut)}
+.r{display:flex;gap:8px;align-items:center}
+.r>*{flex:1}.r>.s{flex:0 0 auto}
+button{padding:11px 14px;border-radius:12px;border:0;background:var(--ac);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.g{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button:disabled{opacity:.5;cursor:default}
+.m{color:var(--mut);font-size:13px;margin:6px 0 0}
+.seg{display:flex;border:1px solid var(--bd);border-radius:12px;overflow:hidden}
+.seg button{flex:1;border-radius:0;background:transparent;color:var(--mut)}
+.seg button.on{background:var(--ac);color:#fff}
+.it{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--bd)}
+.it:first-child{border-top:0}
+.it .t{flex:1;min-width:0}.it .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.ib{width:40px;height:40px;padding:0;border-radius:50%;font-size:16px;flex:0 0 auto}
+.bar{height:6px;border-radius:3px;background:var(--bd);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .2s}
+.sb{margin:10px 0}.sb .l{display:flex;justify-content:space-between;font-size:13px}.sb .bar{margin-top:4px}.sb .bar i.w{background:#e0a030}.sb .bar i.d{background:var(--er)}
+.ok{color:var(--ok)}.er{color:var(--er)}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;padding:20px;z-index:9}
+#ov .b{background:var(--card);border-radius:16px;padding:20px;max-width:360px;text-align:center}
+.sp{width:28px;height:28px;border:3px solid var(--bd);border-top-color:var(--ac);border-radius:50%;animation:r 1s linear infinite;margin:0 auto 12px}
+@keyframes r{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="w">
+<h1>Musik TWS <a href="/">&larr; Dashboard</a></h1>
+
+<div class="c"><h2>TWS</h2>
+<div class="r"><input type="text" id="tws" placeholder="Nama Bluetooth TWS" autocapitalize="none" autocomplete="off"><button class="s" id="svT">Simpan</button></div>
+<p class="m">Tulis persis seperti nama yang tampil di daftar Bluetooth HP. Saat memutar, TWS harus dalam mode pairing (keluarkan dari case, jangan sedang tersambung ke HP).</p>
+</div>
+
+<div class="c"><h2>Tambah lagu</h2>
+<input type="file" id="fi" accept="audio/*" multiple>
+<select id="q">
+<option value="16000">Hemat &ndash; 16 kHz (~8 KB/dtk)</option>
+<option value="22050" selected>Normal &ndash; 22 kHz (~11 KB/dtk)</option>
+<option value="32000">Bagus &ndash; 32 kHz (~16 KB/dtk)</option>
+</select>
+<select id="ch" style="margin-top:8px">
+<option value="1" selected>Mono (hemat ruang)</option>
+<option value="2">Stereo (ukuran 2x lipat)</option>
+</select>
+<div class="r" style="margin-top:8px"><button id="up">Unggah ke ESP32</button></div>
+<div class="bar" id="ub" hidden><i id="ui"></i></div>
+<p class="m" id="um"></p>
+<p class="m" id="fr"></p>
+</div>
+
+<div class="c"><h2>Penyimpanan <button class="g" id="sr" style="float:right;padding:3px 10px;font-size:12px;text-transform:none">Segarkan</button></h2>
+<div id="st"><p class="m">Memuat...</p></div>
+</div>
+
+<div class="c"><h2>Daftar lagu</h2>
+<div class="r" style="margin-bottom:8px">
+<div class="seg"><button id="oS" class="on">Urut</button><button id="oR">Acak</button></div>
+<button class="s" id="pa">&#9654; Putar semua</button>
+</div>
+<div id="ls"><p class="m">Memuat...</p></div>
+<p class="m" id="lt"></p>
+</div>
+</div>
+
+<div id="ov"><div class="b"><div class="sp" id="osp"></div><b id="ot"></b><p class="m" id="om"></p><button class="g" id="oc" hidden>Tutup</button></div></div>
+
+<script>
+(function(){
+function $(i){return document.getElementById(i)}
+var order='seq',free=0,busy=false;
+try{if(localStorage.getItem('mus_order')==='shuffle')order='shuffle'}catch(e){}
+function setOrder(o){order=o;$('oS').className=o==='seq'?'on':'';$('oR').className=o==='shuffle'?'on':'';try{localStorage.setItem('mus_order',o)}catch(e){}}
+setOrder(order);
+$('oS').onclick=function(){setOrder('seq')};$('oR').onclick=function(){setOrder('shuffle')};
+
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function mb(b){return b>=1048576?(b/1048576).toFixed(2)+' MB':Math.round(b/1024)+' KB'}
+function ms(s){return Math.floor(s/60)+':'+('0'+s%60).slice(-2)}
+function api(u,t){var c=new AbortController(),k=setTimeout(function(){c.abort()},t||6000);
+return fetch(u,{signal:c.signal,cache:'no-store'}).then(function(r){clearTimeout(k);return r.text().then(function(x){if(!r.ok)throw new Error(x||r.status);return x})},function(e){clearTimeout(k);throw e})}
+
+var songs=[];
+function load(){return api('/music/list').then(function(t){var d=JSON.parse(t);free=d.free;songs=d.songs;
+if(document.activeElement!==$('tws'))$('tws').value=d.tws;
+$('fr').textContent='Ruang bebas: '+mb(d.free)+' dari '+mb(d.total);
+$('lt').innerHTML=d.last?'Pemutaran terakhir: <b>'+esc(d.last)+'</b>':'';
+var h='';songs.forEach(function(s,i){h+='<div class="it"><button class="ib" data-p="'+i+'" title="Putar">&#9654;</button><div class="t"><b>'+esc(s.n)+'</b><span class="m">'+ms(s.d)+' &middot; '+mb(s.s)+'</span></div><button class="ib g" data-d="'+i+'" title="Hapus">&#128465;</button></div>'});
+$('ls').innerHTML=h||'<p class="m">Belum ada lagu. Unggah dulu di atas.</p>';
+$('pa').disabled=!songs.length;
+}).catch(function(){$('ls').innerHTML='<p class="m er">Tidak bisa menghubungi ESP32.</p>'})}
+
+$('ls').onclick=function(e){var b=e.target.closest('button');if(!b)return;
+if(b.dataset.p!==undefined)play('n='+encodeURIComponent(songs[b.dataset.p].n),songs[b.dataset.p].d);
+else if(b.dataset.d!==undefined){var s=songs[b.dataset.d];if(confirm('Hapus "'+s.n+'"?'))api('/music/del?n='+encodeURIComponent(s.n)).then(load,function(x){alert(x.message)})}};
+$('pa').onclick=function(){var t=0;songs.forEach(function(s){t+=s.d});play('all=1&order='+order,t)};
+$('svT').onclick=function(){api('/music/tws?name='+encodeURIComponent($('tws').value.trim())).then(function(){$('svT').textContent='Tersimpan';setTimeout(function(){$('svT').textContent='Simpan'},1500)},function(x){alert(x.message)})};
+
+function ov(t,m,spin,close){$('ov').style.display='grid';$('ot').textContent=t;$('om').textContent=m;$('osp').style.display=spin?'block':'none';$('oc').hidden=!close}
+$('oc').onclick=function(){$('ov').style.display='none';busy=false;load()};
+
+function play(q,dur){
+if(!$('tws').value.trim()){alert('Isi dan simpan nama TWS dulu.');return}
+if(!confirm('ESP32 akan memutus WiFi, masuk mode Bluetooth, memutar sekali, lalu kembali ke WiFi. Dashboard tidak bisa dibuka selama itu. Lanjut?'))return;
+api('/music/tws?name='+encodeURIComponent($('tws').value.trim())).then(function(){return api('/music/play?'+q)}).then(function(){
+ov('ESP32 masuk mode Bluetooth','Mencari TWS lalu memutar (sekitar '+ms(dur+20)+'). Halaman ini tersambung kembali otomatis setelah selesai.',true,true);
+busy=true;var off=false;
+(function poll(){if(!busy)return;api('/music/list',2500).then(function(t){if(off){busy=false;ov('Sudah kembali','ESP32 tersambung WiFi lagi.',false,true);var d=JSON.parse(t);if(d.last)$('om').textContent='Hasil: '+d.last}else setTimeout(poll,2000)},function(){off=true;setTimeout(poll,3000)})})();
+},function(x){alert(x.message)})}
+
+// ===== Konversi audio -> IMA-ADPCM mono (format .adp, dibaca firmware) =====
+var IDX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+var STEP=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+function adpcmSize(n,ch){return 16+Math.ceil(n/505)*256*(ch||1)}
+function adpcm(chs,rate){
+var ch=chs.length,n=chs[0].length,nb=Math.ceil(n/505),out=new Uint8Array(16+nb*256*ch),dv=new DataView(out.buffer);
+out.set([73,77,65,49],0);dv.setUint32(4,rate,true);dv.setUint32(8,n,true);dv.setUint16(12,256,true);dv.setUint16(14,ch,true);
+var idxs=[];for(var c=0;c<ch;c++)idxs.push(0);
+var o=16;
+for(var b=0;b<nb;b++){for(var c=0;c<ch;c++,o+=256){
+var pcm=chs[c],idx=idxs[c],st=b*505,pred=pcm[st];
+dv.setInt16(o,pred,true);out[o+2]=idx;out[o+3]=0;
+for(var k=0;k<252;k++){var by=0;
+for(var h=0;h<2;h++){
+var p=st+1+2*k+h,s=p<n?pcm[p]:pred;
+var step=STEP[idx],diff=s-pred,code=0;
+if(diff<0){code=8;diff=-diff}
+var vp=step>>3;
+if(diff>=step){code|=4;diff-=step;vp+=step}
+step>>=1;if(diff>=step){code|=2;diff-=step;vp+=step}
+step>>=1;if(diff>=step){code|=1;vp+=step}
+pred+=(code&8)?-vp:vp;if(pred>32767)pred=32767;if(pred<-32768)pred=-32768;
+idx+=IDX[code];if(idx<0)idx=0;if(idx>88)idx=88;
+by|=h?code<<4:code}
+out[o+4+k]=by}
+idxs[c]=idx}}
+return out}
+window._adpcm=adpcm;
+
+function slug(name){var s=name.replace(/\.[^.]*$/,'').replace(/[^A-Za-z0-9 _()\-]/g,'').trim().slice(0,40).trim();return s||'lagu'}
+function um(t,e){$('um').textContent=t;$('um').className='m '+(e?'er':'')}
+function sendOne(blob,name){return new Promise(function(res,rej){
+var x=new XMLHttpRequest(),f=new FormData();f.append('f',blob,name+'.adp');
+x.open('POST','/music/upload');
+x.upload.onprogress=function(e){if(e.lengthComputable)$('ui').style.width=Math.round(e.loaded*100/e.total)+'%'};
+x.onload=function(){x.status===200?res():rej(new Error(x.responseText||x.status))};
+x.onerror=function(){rej(new Error('Koneksi ke ESP32 terputus'))};
+x.send(f)})}
+
+$('up').onclick=function(){
+var files=[].slice.call($('fi').files);if(!files.length){um('Pilih file lagu dulu.',1);return}
+var rate=+$('q').value,wantCh=+$('ch').value,i=0;$('up').disabled=true;$('ub').hidden=false;
+(function next(){
+if(i>=files.length){$('up').disabled=false;$('ub').hidden=true;um('Selesai.');$('fi').value='';load();return}
+var f=files[i++],nm=slug(f.name);um('('+i+'/'+files.length+') Membaca '+f.name+'...');$('ui').style.width='0';
+var OC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+f.arrayBuffer().then(function(buf){return new OC(1,1,44100).decodeAudioData(buf)}).then(function(ab){
+var ch=(wantCh===2&&ab.numberOfChannels>1)?2:1,len=Math.ceil(ab.duration*rate),need=adpcmSize(len,ch);
+if(need+16384>free)throw new Error('Ruang tidak cukup untuk "'+nm+'": butuh '+mb(need)+', sisa '+mb(free));
+um('('+i+'/'+files.length+') Mengonversi '+nm+' ('+mb(need)+')...');
+var oc=new OC(ch,len,rate),src=oc.createBufferSource();src.buffer=ab;src.connect(oc.destination);src.start();
+return oc.startRendering()}).then(function(r){
+var chs=[];
+for(var c=0;c<r.numberOfChannels;c++){var fl=r.getChannelData(c),pcm=new Int16Array(fl.length);
+for(var k=0;k<fl.length;k++){var v=Math.max(-1,Math.min(1,fl[k]));pcm[k]=v<0?v*32768:v*32767}
+chs.push(pcm)}
+var data=adpcm(chs,rate);um('('+i+'/'+files.length+') Mengunggah '+nm+'...');
+return sendOne(new Blob([data]),nm)}).then(function(){return load()}).then(next,function(e){
+$('up').disabled=false;$('ub').hidden=true;um('Gagal: '+(e&&e.message||'file tidak bisa didekode'),1);load()})})()};
+
+function bar(t,u,tot,note){var p=tot>0?Math.min(100,Math.round(u*100/tot)):0;
+return '<div class="sb"><div class="l"><span>'+t+'</span><span>'+mb(u)+' / '+mb(tot)+' ('+p+'%)</span></div><div class="bar"><i class="'+(p>90?'d':p>75?'w':'')+'" style="width:'+p+'%"></i></div>'+(note?'<div class="m">'+note+'</div>':'')+'</div>'}
+function storage(){return api('/storage').then(function(t){var d=JSON.parse(t),h='';
+h+=bar('Program (sketch)',d.app.used,d.app.size,'Partisi program '+mb(d.app.size)+' &middot; sisa '+mb(Math.max(0,d.app.size-d.app.used)));
+h+=bar('Berkas LittleFS',d.fs.used,d.fs.total,'Lagu: '+d.fs.songs+' ('+mb(d.fs.music)+') &middot; Animasi mata: '+mb(d.fs.eye)+' &middot; sisa '+mb(Math.max(0,d.fs.total-d.fs.used)));
+h+=bar('RAM (heap)',d.heap.total-d.heap.free,d.heap.total,'Sisa '+mb(d.heap.free)+' &middot; terendah '+mb(d.heap.min)+' &middot; blok terbesar '+mb(d.heap.block));
+if(d.psram.total>0)h+=bar('PSRAM',d.psram.total-d.psram.free,d.psram.total);
+else h+='<div class="m">PSRAM: tidak ada</div>';
+if(d.nvs.total>0)h+=bar('NVS (pengaturan)',d.nvs.used,d.nvs.total,d.nvs.used+' dari '+d.nvs.total+' entri');
+var ps='';d.parts.forEach(function(p){ps+=(ps?' &middot; ':'')+esc(p.n)+' '+mb(p.s)});
+h+='<div class="m">Flash chip: <b>'+mb(d.flash)+'</b><br>Partisi: '+ps+'</div>';
+$('st').innerHTML=h}).catch(function(){$('st').innerHTML='<p class="m er">Tidak bisa menghubungi ESP32.</p>'})}
+$('sr').onclick=storage;
+var _l=load;load=function(){return _l().then(storage)};
+load();
+})();
+</script>
+</body>
+</html>
