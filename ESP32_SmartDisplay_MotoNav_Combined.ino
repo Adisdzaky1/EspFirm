@@ -7,13 +7,7 @@
   - OLED SSD1306 128x64 I2C (SDA=21, SCL=22, addr=0x3C)
   - Buzzer GPIO25
   - 1 tombol fisik: GPIO4 ke GND (INPUT_PULLUP), banyak fungsi lewat klik / tahan / 3x klik
-
-  OTA UPDATE (tanpa kabel USB), saat ESP32 di mode WiFi: buka http://<IP ESP32>/update di browser
-    - unggah file .bin (Arduino IDE: Sketch > Export Compiled Binary, pakai file .ino.bin), atau
-    - tombol "Ambil dari GitHub": ESP32 mengunduh firmware/firmware.bin dari repo EspFirm.
-    Syarat: Partition Scheme harus punya 2 slot aplikasi (OTA) -> pakai partitions.csv di folder sketch.
-    "Huge APP" TIDAK punya slot OTA. Flash pertama setelah ganti partisi tetap lewat USB.
-
+  
   Masalah: 
 
   ============================================================
@@ -37,8 +31,10 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <LittleFS.h>            // animasi mata (eyegifs.bin) disimpan di sini, bukan di flash program
-#include <Update.h>              // OTA: tulis firmware baru ke partisi cadangan
-#include <esp_ota_ops.h>
+#include "BluetoothA2DPSource.h"   // library "ESP32-A2DP" (pschatzmann): kirim musik ke TWS
+#include <esp_ota_ops.h>          // info partisi program (monitor penyimpanan)
+#include <esp_partition.h>
+#include <nvs_flash.h>
 
 // Tipe data animasi mata: harus di sini (sebelum prototipe fungsi otomatis Arduino)
 struct EyeEnt { char name[16]; uint16_t frames; uint32_t off; uint32_t size; };
@@ -49,8 +45,6 @@ struct EyeEnt { char name[16]; uint16_t frames; uint32_t off; uint32_t size; };
 #define ASSET_BASE   "https://raw.githubusercontent.com/Adisdzaky1/EspFirm/main/firmware/"
 #define EYE_BIN_URL  ASSET_BASE "eyegifs.bin"
 #define DASH_URL     ASSET_BASE "dashboard.html"
-#define OTA_URL      ASSET_BASE "firmware.bin"   // OTA dari GitHub: taruh hasil Export Compiled Binary (.ino.bin) dengan nama ini
-#define FW_VERSION   "1.0"                       // naikkan tiap kali membuat firmware baru
 #define DASH_URL2    "https://cdn.jsdelivr.net/gh/Adisdzaky1/EspFirm@main/firmware/dashboard.html"   // cadangan
 #define EYE_BIN_PATH "/eyegifs.bin"
 #define EYE_TMP_PATH "/eyegifs.tmp"
@@ -636,6 +630,494 @@ volatile bool wifiBusy = false;               // task sedang berganti WiFi: loop
 TaskHandle_t onlineTaskHandle = nullptr;
 
 // ═══════════════════════════════════════════════════════════
+// MUSIK TWS (upload lewat web -> LittleFS -> putar lewat Bluetooth A2DP sekali -> kembali ke WiFi)
+// ═══════════════════════════════════════════════════════════
+// Alur:
+//  1. Browser mengonversi lagu jadi IMA-ADPCM mono 4-bit (file .adp) lalu mengunggahnya ke /music/upload -> LittleFS (/music/<judul>.adp)
+//  2. Tombol putar di halaman /music -> ESP32 menyimpan permintaan di NVS lalu RESTART.
+//  3. Saat boot, musicBoot() melihat permintaan itu SEBELUM WiFi/web/task lain jalan (heap lega untuk Bluetooth),
+//     lalu runMusicSession(): cari TWS (nama diatur lewat web) -> putar 1x -> simpan hasil -> restart.
+//  4. Boot normal berikutnya = mode awal (WiFi tersambung lagi, web dashboard hidup).
+// Tahan tombol (GPIO 4) saat sesi musik = hentikan.
+// Library: "ESP32-A2DP" (pschatzmann). Tidak ada library decoder lain: ADPCM didekode di bawah ini.
+
+#define MUSIC_DIR          "/music"
+#define MUSIC_EXT          ".adp"
+#define MUSIC_TMP          "/music/up.tmp"
+#define MUSIC_MAX          40            // jumlah lagu maksimum yang ditampilkan / diputar
+#define MUSIC_RING         8192          // frame stereo di ring buffer (HARUS pangkat 2) = ~186 ms @44,1 kHz (32 KB)
+#define MUSIC_OUT_RATE     44100UL       // A2DP selalu 44,1 kHz; lagu 16/22/32 kHz di-resample linear
+#define MUSIC_CONNECT_MS   45000UL       // batas waktu mencari + menyambung TWS
+#define MUSIC_VOLUME       100           // 0..127 (volume dari sisi ESP32; sisanya atur di TWS)
+#define MUSIC_URL          ASSET_BASE "music.html"
+#define MUSIC_URL2         "https://cdn.jsdelivr.net/gh/Adisdzaky1/EspFirm@main/firmware/music.html"
+
+Preferences musPrefs;                    // namespace "music": tws (nama TWS), req (permintaan putar), last (hasil terakhir)
+
+// ==CODEC BEGIN== (murni C++, diuji di PC terhadap encoder JavaScript di music.html)
+// Format file .adp: 16 byte header + blok 256 byte.
+//  header: "IMA1" | rate u32 | totalSampel(per kanal) u32 | blockBytes u16 (=256) | kanal u16 (1 mono / 2 stereo)
+//  blok  : int16 sampel pertama (LE) | indeks langkah u8 | 0 | 252 byte nibble (nibble rendah dulu) => 505 sampel/blok
+static const int8_t IMA_IDX_TAB[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
+static const int16_t IMA_STEP_TAB[89] = {
+  7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130,
+  143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282,
+  1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630,
+  9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+#define IMA_BLOCK_BYTES   256
+#define IMA_BLOCK_SAMPLES 505          // 1 + (256 - 4) * 2
+
+static void imaDecodeBlock(const uint8_t *blk, int16_t *out) {
+  int pred = (int16_t)(blk[0] | (blk[1] << 8));
+  int idx = blk[2];
+  if (idx > 88) idx = 88;
+  int n = 0;
+  out[n++] = (int16_t)pred;
+  for (int i = 4; i < IMA_BLOCK_BYTES; i++) {
+    for (int h = 0; h < 2; h++) {
+      uint8_t code = (h == 0) ? (blk[i] & 0x0F) : (blk[i] >> 4);
+      int step = IMA_STEP_TAB[idx];
+      int diff = step >> 3;
+      if (code & 4) diff += step;
+      if (code & 2) diff += step >> 1;
+      if (code & 1) diff += step >> 2;
+      pred += (code & 8) ? -diff : diff;
+      if (pred > 32767) pred = 32767;
+      if (pred < -32768) pred = -32768;
+      idx += IMA_IDX_TAB[code];
+      if (idx < 0) idx = 0;
+      if (idx > 88) idx = 88;
+      out[n++] = (int16_t)pred;
+    }
+  }
+}
+// ==CODEC END==
+
+// Pembaca file .adp berurutan (per blok 256 byte). Stereo: blok kiri lalu blok kanan bergantian (header byte 14 = jumlah kanal).
+struct MusicSrc {
+  File f;
+  uint32_t rate, total, decoded;
+  int smpN, smpPos;
+  uint16_t ch;
+  uint8_t blk[IMA_BLOCK_BYTES];
+  int16_t smp[IMA_BLOCK_SAMPLES];
+  int16_t smpR[IMA_BLOCK_SAMPLES];
+  MusicSrc() : rate(0), total(0), decoded(0), smpN(0), smpPos(0), ch(1) {}
+  ~MusicSrc() { if (f) f.close(); }
+  bool open(const String &path) {
+    f = LittleFS.open(path, "r");
+    if (!f) return false;
+    uint8_t h[16];
+    if (f.read(h, 16) != 16 || memcmp(h, "IMA1", 4) != 0) { f.close(); return false; }
+    rate  = h[4] | (h[5] << 8) | (h[6] << 16) | ((uint32_t)h[7] << 24);
+    total = h[8] | (h[9] << 8) | (h[10] << 16) | ((uint32_t)h[11] << 24);
+    uint16_t bb = h[12] | (h[13] << 8);
+    ch = (h[14] | (h[15] << 8)) == 2 ? 2 : 1;               // file lama (0) = mono
+    if (bb != IMA_BLOCK_BYTES || rate < 4000 || rate > 48000 || total == 0) { f.close(); return false; }
+    return true;
+  }
+  bool next(int16_t &l, int16_t &r) {
+    if (smpPos >= smpN) {
+      if (decoded >= total) return false;
+      if (f.read(blk, IMA_BLOCK_BYTES) != IMA_BLOCK_BYTES) return false;
+      imaDecodeBlock(blk, smp);
+      if (ch == 2) {
+        if (f.read(blk, IMA_BLOCK_BYTES) != IMA_BLOCK_BYTES) return false;
+        imaDecodeBlock(blk, smpR);
+      }
+      uint32_t left = total - decoded;
+      smpN = left < IMA_BLOCK_SAMPLES ? (int)left : IMA_BLOCK_SAMPLES;
+      decoded += smpN;
+      smpPos = 0;
+    }
+    l = smp[smpPos];
+    r = (ch == 2) ? smpR[smpPos] : l;
+    smpPos++;
+    return true;
+  }
+};
+
+// ── Ring buffer frame stereo (L,R berselang-seling): diisi loop (produsen), dikosongkan callback A2DP (konsumen) ──
+static int16_t *mRing = nullptr;
+static uint32_t mRingN = MUSIC_RING;                       // jumlah frame (pangkat 2)
+static volatile uint32_t mHead = 0, mTail = 0;
+static volatile bool mPlayEn = false;
+
+static int32_t musicPcmCb(uint8_t *data, int32_t len) {     // dipanggil task Bluetooth: 44,1 kHz, stereo, 16 bit
+  int16_t *o = (int16_t *)data;
+  int32_t frames = len / 4;
+  for (int32_t i = 0; i < frames; i++) {
+    int16_t l = 0, r = 0;
+    if (mPlayEn && mTail != mHead) {
+      uint32_t k = (mTail & (mRingN - 1)) * 2;
+      l = mRing[k]; r = mRing[k + 1];
+      mTail = mTail + 1;
+    }
+    o[2 * i] = l;
+    o[2 * i + 1] = r;
+  }
+  return frames * 4;
+}
+
+// ── Daftar lagu (urut abjad = urutan "atas ke bawah" di halaman web) ──
+static String musicSlug(String s) {
+  int sl = s.lastIndexOf('/');
+  if (sl >= 0) s = s.substring(sl + 1);
+  if (s.endsWith(MUSIC_EXT)) s.remove(s.length() - 4);
+  String o;
+  for (unsigned i = 0; i < s.length() && o.length() < 40; i++) {
+    char c = s[i];
+    if (isalnum((unsigned char)c) || c == ' ' || c == '-' || c == '_' || c == '(' || c == ')') o += c;
+  }
+  o.trim();
+  if (o.length() == 0) o = "lagu";
+  return o;
+}
+static String musicPath(const String &slug) { return String(MUSIC_DIR "/") + slug + MUSIC_EXT; }
+
+static int musicScan(String *out, int maxN) {
+  if (!eyeFsOk) return 0;
+  File dir = LittleFS.open(MUSIC_DIR);
+  if (!dir || !dir.isDirectory()) return 0;
+  int n = 0;
+  File f = dir.openNextFile();
+  while (f && n < maxN) {
+    String nm = f.name();
+    bool isDir = f.isDirectory();
+    f.close();
+    int sl = nm.lastIndexOf('/');
+    if (sl >= 0) nm = nm.substring(sl + 1);
+    if (!isDir && nm.endsWith(MUSIC_EXT)) {
+      nm.remove(nm.length() - 4);
+      int p = n++;
+      while (p > 0 && out[p - 1].compareTo(nm) > 0) { out[p] = out[p - 1]; p--; }   // sisip terurut
+      out[p] = nm;
+    }
+    f = dir.openNextFile();
+  }
+  return n;
+}
+
+// ── Layar OLED sesi musik ──
+static String musicClip(const String &s, unsigned n) { return s.length() > n ? s.substring(0, n) : s; }
+static void musicScreen(const char *head, const String &a, const String &b, const String &c, int pct) {
+  display.clearDisplay();
+  display.fillRect(0, 0, 128, 11, SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_BLACK);
+  display.setCursor(3, 2); display.print(head);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 14); display.print(musicClip(a, 21));
+  display.setCursor(0, 25); display.print(musicClip(b, 21));
+  display.setCursor(0, 36); display.print(musicClip(c, 21));
+  if (pct >= 0) {
+    if (pct > 100) pct = 100;
+    display.drawRect(0, 46, 128, 7, SSD1306_WHITE);
+    display.fillRect(2, 48, (124 * pct) / 100, 3, SSD1306_WHITE);
+  }
+  display.setCursor(0, 56); display.print("Tahan tombol = stop");
+  display.display();
+}
+static String musicMS(uint32_t sec) {
+  char b[12];
+  snprintf(b, sizeof(b), "%u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
+  return String(b);
+}
+
+static void musicFinish(const String &msg) {
+  musPrefs.putString("last", msg);
+  Serial.println("[MUSIK] " + msg);
+  musicScreen("Mode Musik", "Selesai", msg, "Kembali ke WiFi...", -1);
+  delay(1500);
+  ESP.restart();
+  while (true) delay(100);
+}
+
+// Putar 1 lagu. Hasil: 0 selesai, 1 dihentikan tombol, 2 TWS terputus, 3 file rusak (dilewati)
+static int musicPlayOne(BluetoothA2DPSource *a2, const String &slug, int idx, int n, const String &tws) {
+  MusicSrc src;
+  if (!src.open(musicPath(slug))) return 3;
+  uint32_t step = (uint32_t)(((uint64_t)src.rate << 16) / MUSIC_OUT_RATE);
+  int16_t pL = 0, pR = 0, cL = 0, cR = 0;
+  uint32_t frac = 0, outCount = 0, lastDraw = 0, lostSince = 0;
+  bool eof = false;
+  if (!src.next(pL, pR)) return 3;
+  if (!src.next(cL, cR)) { cL = pL; cR = pR; }
+  uint32_t totalSec = src.total / src.rate;
+  String l2base = String(idx + 1) + "/" + String(n) + " ";
+  btn.takeLong();
+
+  while (true) {
+    // isi ring buffer sampai penuh (resample linear -> 44,1 kHz)
+    while (!eof && (uint32_t)(mHead - mTail) < mRingN - 1) {
+      uint32_t k = (mHead & (mRingN - 1)) * 2;
+      mRing[k]     = (int16_t)(pL + (int32_t)(((int64_t)(cL - pL) * (int64_t)frac) >> 16));
+      mRing[k + 1] = (int16_t)(pR + (int32_t)(((int64_t)(cR - pR) * (int64_t)frac) >> 16));
+      __sync_synchronize();
+      mHead = mHead + 1;
+      outCount++;
+      frac += step;
+      while (frac >= 65536UL) {
+        frac -= 65536UL;
+        pL = cL; pR = cR;
+        if (!src.next(cL, cR)) { eof = true; break; }
+      }
+    }
+    mPlayEn = true;
+    if (btn.takeLong()) { mPlayEn = false; return 1; }
+    if (!a2->is_connected()) {
+      if (!lostSince) lostSince = millis();
+      else if (millis() - lostSince > 5000) { mPlayEn = false; return 2; }
+    } else lostSince = 0;
+    if (eof && mHead == mTail) break;                          // semua sampel sudah keluar
+
+    if (millis() - lastDraw > 500) {
+      lastDraw = millis();
+      uint32_t buffered = (uint32_t)(mHead - mTail);
+      uint32_t doneFrames = outCount > buffered ? outCount - buffered : 0;
+      uint32_t posSec = (uint32_t)((uint64_t)doneFrames / MUSIC_OUT_RATE);
+      musicScreen("Memutar Musik", slug, l2base + musicMS(posSec) + "/" + musicMS(totalSec), "BT: " + tws,
+                  totalSec ? (int)((posSec * 100UL) / totalSec) : 0);
+    }
+    delay(4);
+  }
+  delay(400);                                                  // jeda antar lagu
+  return 0;
+}
+
+static String sTws;                                            // library menyimpan pointer nama -> harus tetap hidup
+
+static void runMusicSession(const String &req) {
+  sTws = musPrefs.getString("tws", "");
+  Wire.setClock(400000);                                       // OLED lebih cepat supaya tidak mengganggu pengisian buffer
+  String list[MUSIC_MAX];
+  int n = 0;
+  if (req.startsWith("S:")) { list[0] = req.substring(2); n = 1; }
+  else {
+    n = musicScan(list, MUSIC_MAX);
+    if (req == "A:shf") {                                      // acak (Fisher-Yates)
+      for (int i = n - 1; i > 0; i--) { int j = esp_random() % (i + 1); String t = list[i]; list[i] = list[j]; list[j] = t; }
+    }
+  }
+  if (sTws.length() == 0) musicFinish("Nama TWS kosong");
+  if (n == 0) musicFinish("Tidak ada lagu");
+  mRingN = MUSIC_RING;
+  mRing = (int16_t *)malloc(mRingN * 2 * sizeof(int16_t));
+  if (!mRing) { mRingN = MUSIC_RING / 2; mRing = (int16_t *)malloc(mRingN * 2 * sizeof(int16_t)); }
+  if (!mRing) musicFinish("Memori kurang");
+  mHead = mTail = 0;
+  mPlayEn = false;
+
+  musicScreen("Mode Musik", "Mencari TWS:", sTws, "Aktifkan mode pairing", 0);
+  BluetoothA2DPSource *a2 = new BluetoothA2DPSource();
+  a2->set_data_callback(musicPcmCb);
+  a2->start(sTws.c_str());
+  Serial.printf("[MUSIK] Mencari TWS '%s', %d lagu, heap=%u\n", sTws.c_str(), n, (unsigned)ESP.getFreeHeap());
+
+  btn.takeLong();
+  uint32_t t0 = millis(), lastDraw = 0;
+  bool ok = false;
+  while (millis() - t0 < MUSIC_CONNECT_MS) {
+    if (a2->is_connected()) { ok = true; break; }
+    if (btn.takeLong()) { a2->end(); musicFinish("Dibatalkan"); }
+    if (millis() - lastDraw > 300) {
+      lastDraw = millis();
+      musicScreen("Mode Musik", "Mencari TWS:", sTws, "Tunggu " + String((millis() - t0) / 1000) + "/" + String(MUSIC_CONNECT_MS / 1000) + " dtk",
+                  (int)((millis() - t0) * 100UL / MUSIC_CONNECT_MS));
+    }
+    delay(50);
+  }
+  if (!ok) { a2->end(); musicFinish("TWS tidak tersambung: " + sTws); }
+  a2->set_volume(MUSIC_VOLUME);
+  delay(500);
+
+  int played = 0;
+  String endMsg;
+  for (int i = 0; i < n; i++) {
+    int r = musicPlayOne(a2, list[i], i, n, sTws);
+    if (r == 0) played++;
+    else if (r == 1) { endMsg = "Dihentikan (tombol)"; break; }
+    else if (r == 2) { endMsg = "TWS terputus"; break; }
+  }
+  delay(800);                                                  // biarkan sisa audio di buffer Bluetooth habis
+  a2->end();
+  if (endMsg.length() == 0) endMsg = "Selesai: " + String(played) + " lagu";
+  else endMsg += ", " + String(played) + " lagu terputar";
+  musicFinish(endMsg);
+}
+
+// Dipanggil dari setup() setelah LittleFS siap
+void musicBoot() {
+  musPrefs.begin("music", false);
+  String req = musPrefs.getString("req", "");
+  if (req.length() == 0) return;
+  musPrefs.putString("req", "");                               // sekali jalan: bila crash, tidak mengulang terus-menerus
+  if (!eyeFsOk) { musPrefs.putString("last", "Flash tidak siap"); return; }
+  runMusicSession(req);
+}
+
+// ── Web: halaman, daftar, upload, hapus, TWS, putar ──
+static File upF;
+static bool upOk = false;
+static String upSlug;
+
+void handleMusicUploadData() {
+  HTTPUpload &u = server.upload();
+  if (u.status == UPLOAD_FILE_START) {
+    upOk = false;
+    if (!eyeFsOk) return;
+    LittleFS.mkdir(MUSIC_DIR);
+    upSlug = musicSlug(u.filename);
+    LittleFS.remove(MUSIC_TMP);
+    upF = LittleFS.open(MUSIC_TMP, "w");
+    upOk = (bool)upF;
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (upOk && upF && upF.write(u.buf, u.currentSize) != u.currentSize) upOk = false;   // flash penuh
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (upF) upF.close();
+    if (upOk) {                                                 // cek header + ukuran kelipatan blok
+      File c = LittleFS.open(MUSIC_TMP, "r");
+      uint8_t h[16];
+      upOk = c && c.read(h, 16) == 16 && memcmp(h, "IMA1", 4) == 0 && c.size() >= 16 + IMA_BLOCK_BYTES && ((c.size() - 16) % IMA_BLOCK_BYTES) == 0;
+      if (c) c.close();
+    }
+    if (upOk) {
+      String dst = musicPath(upSlug);
+      LittleFS.remove(dst);
+      upOk = LittleFS.rename(MUSIC_TMP, dst);
+    }
+    if (!upOk) LittleFS.remove(MUSIC_TMP);
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    if (upF) upF.close();
+    upOk = false;
+    LittleFS.remove(MUSIC_TMP);
+  }
+}
+
+void handleMusicUploadDone() {
+  if (upOk) server.send(200, "text/plain", "OK");
+  else server.send(500, "text/plain", "GAGAL: ruang flash penuh atau file tidak valid");
+}
+
+void handleMusicList() {
+  String names[MUSIC_MAX];
+  int n = musicScan(names, MUSIC_MAX);
+  uint32_t total = eyeFsOk ? LittleFS.totalBytes() : 0, used = eyeFsOk ? LittleFS.usedBytes() : 0;
+  String j = "{\"tws\":\"" + jsonEscape(musPrefs.getString("tws", "")) + "\",\"free\":" + String(total > used ? total - used : 0) +
+             ",\"total\":" + String(total) + ",\"last\":\"" + jsonEscape(musPrefs.getString("last", "")) + "\",\"songs\":[";
+  for (int i = 0; i < n; i++) {
+    uint32_t size = 0, dur = 0;
+    File f = LittleFS.open(musicPath(names[i]), "r");
+    if (f) {
+      size = f.size();
+      uint8_t h[16];
+      if (f.read(h, 16) == 16 && memcmp(h, "IMA1", 4) == 0) {
+        uint32_t rate = h[4] | (h[5] << 8) | (h[6] << 16) | ((uint32_t)h[7] << 24);
+        uint32_t tot = h[8] | (h[9] << 8) | (h[10] << 16) | ((uint32_t)h[11] << 24);
+        if (rate) dur = tot / rate;
+      }
+      f.close();
+    }
+    if (i) j += ",";
+    j += "{\"n\":\"" + jsonEscape(names[i]) + "\",\"s\":" + String(size) + ",\"d\":" + String(dur) + "}";
+  }
+  j += "]}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", j);
+}
+
+void handleMusicTws() {
+  String nm = server.arg("name");
+  nm.trim();
+  if (nm.length() > 60) { server.send(400, "text/plain", "Nama terlalu panjang"); return; }
+  musPrefs.putString("tws", nm);
+  server.send(200, "text/plain", "OK");
+}
+
+void handleMusicDel() {
+  String p = musicPath(musicSlug(server.arg("n")));
+  if (!eyeFsOk || !LittleFS.exists(p)) { server.send(404, "text/plain", "Lagu tidak ada"); return; }
+  LittleFS.remove(p);
+  server.send(200, "text/plain", "OK");
+}
+
+void handleMusicPlay() {
+  if (musPrefs.getString("tws", "").length() == 0) { server.send(400, "text/plain", "Nama TWS belum diisi"); return; }
+  if (wifiValidating) { server.send(503, "text/plain", "Sedang memvalidasi WiFi, coba lagi sebentar"); return; }
+  String req;
+  if (server.hasArg("all")) {
+    String tmp[1];
+    if (!eyeFsOk || musicScan(tmp, 1) == 0) { server.send(404, "text/plain", "Belum ada lagu"); return; }
+    req = (server.arg("order") == "shuffle") ? "A:shf" : "A:seq";
+  } else {
+    String slug = musicSlug(server.arg("n"));
+    if (!eyeFsOk || !LittleFS.exists(musicPath(slug))) { server.send(404, "text/plain", "Lagu tidak ada"); return; }
+    req = "S:" + slug;
+  }
+  musPrefs.putString("req", req);
+  server.send(200, "text/plain", "OK");
+  delay(300);
+  ESP.restart();                                               // sesi musik berjalan saat boot (lihat musicBoot)
+}
+
+// ── Monitor penyimpanan: semua jenis memori ESP32 (flash, program, LittleFS, RAM, PSRAM, NVS) ──
+void handleStorage() {
+  uint32_t fsTotal = eyeFsOk ? LittleFS.totalBytes() : 0, fsUsed = eyeFsOk ? LittleFS.usedBytes() : 0;
+  uint32_t musicB = 0, musicN = 0;
+  String names[MUSIC_MAX];
+  int n = musicScan(names, MUSIC_MAX);
+  for (int i = 0; i < n; i++) {
+    File f = LittleFS.open(musicPath(names[i]), "r");
+    if (f) { musicB += f.size(); musicN++; f.close(); }
+  }
+  uint32_t eyeB = 0;
+  if (eyeFsOk) { File f = LittleFS.open(EYE_BIN_PATH, "r"); if (f) { eyeB = f.size(); f.close(); } }
+  const esp_partition_t *run = esp_ota_get_running_partition();
+  uint32_t appSize = run ? run->size : 0, sketch = ESP.getSketchSize();
+  nvs_stats_t ns;
+  bool nsOk = (nvs_get_stats(NULL, &ns) == ESP_OK);
+
+  String j = "{\"flash\":" + String(ESP.getFlashChipSize()) +
+             ",\"app\":{\"size\":" + String(appSize) + ",\"used\":" + String(sketch) + "}" +
+             ",\"fs\":{\"total\":" + String(fsTotal) + ",\"used\":" + String(fsUsed) + ",\"music\":" + String(musicB) +
+             ",\"songs\":" + String(musicN) + ",\"eye\":" + String(eyeB) + "}" +
+             ",\"heap\":{\"total\":" + String(ESP.getHeapSize()) + ",\"free\":" + String(ESP.getFreeHeap()) +
+             ",\"min\":" + String(ESP.getMinFreeHeap()) + ",\"block\":" + String(ESP.getMaxAllocHeap()) + "}" +
+             ",\"psram\":{\"total\":" + String(ESP.getPsramSize()) + ",\"free\":" + String(ESP.getFreePsram()) + "}" +
+             ",\"nvs\":{\"total\":" + String(nsOk ? ns.total_entries : 0) + ",\"used\":" + String(nsOk ? ns.used_entries : 0) + "}" +
+             ",\"parts\":[";
+  bool first = true;
+  esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);
+  while (it) {
+    const esp_partition_t *p = esp_partition_get(it);
+    if (!first) j += ",";
+    first = false;
+    j += "{\"n\":\"" + jsonEscape(String(p->label)) + "\",\"s\":" + String(p->size) + "}";
+    it = esp_partition_next(it);
+  }
+  j += "]}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", j);
+}
+
+void musicRoutes() {
+  server.on("/music", HTTP_GET, []() {                         // sama seperti "/": halaman diambil browser dari GitHub
+    String page = FPSTR(DASH_STUB);
+    page.replace("%U1%", MUSIC_URL);
+    page.replace("%U2%", MUSIC_URL2);
+    page.replace("dash_v1", "music_v1");                       // cache localStorage terpisah dari dashboard
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "text/html; charset=utf-8", page);
+  });
+  server.on("/music/list", HTTP_GET, handleMusicList);
+  server.on("/storage", HTTP_GET, handleStorage);              // monitor penyimpanan (dipakai halaman musik & bisa dipakai dashboard)
+  server.on("/music/upload", HTTP_POST, handleMusicUploadDone, handleMusicUploadData);
+  server.on("/music/del", HTTP_GET, handleMusicDel);
+  server.on("/music/tws", HTTP_GET, handleMusicTws);
+  server.on("/music/play", HTTP_GET, handleMusicPlay);
+}
+
+// ═══════════════════════════════════════════════════════════
 // SETUP
 // ═══════════════════════════════════════════════════════════
 // Penyebab restart terakhir (untuk melacak crash: PANIC / TASK_WDT / BROWNOUT, dll.)
@@ -657,7 +1139,7 @@ void setup() {
   Serial.begin(115200);
   delay(100);
 
-  Serial.println("[BOOT] ESP32 SmartDisplay + MotoNav start, firmware v" FW_VERSION);
+  Serial.println("[BOOT] ESP32 SmartDisplay + MotoNav start");
   strMx = xSemaphoreCreateMutex();
   Serial.printf("[BOOT] Alasan reset: %s\n", resetReasonText());
   randomSeed(esp_random());
@@ -689,6 +1171,7 @@ void setup() {
   loadWeatherFromPrefs();
   eyeFsOk = LittleFS.begin(true);          // true = format otomatis bila belum pernah dipakai
   if (eyeFsOk) eyeLoadTable();
+  musicBoot();                             // ada permintaan putar lagu dari web? jalankan sesi Bluetooth dulu (tidak kembali)
 
   bootScreen("Booting ESP32...", "Mohon tunggu");
   {
@@ -2575,175 +3058,7 @@ void handleWebDeepSleep() {
   server.send(200, "text/plain", "Deep sleep aktif sebentar lagi");
 }
 
-// ═══════════════════════════════════════════════════════════
-// OTA UPDATE
-// ═══════════════════════════════════════════════════════════
-static const char OTA_STYLE[] PROGMEM =
-  "<style>body{font-family:system-ui,sans-serif;max-width:460px;margin:0 auto;padding:16px;background:#12141a;color:#e8eaf0}"
-  "input,button{width:100%;box-sizing:border-box;padding:12px;font-size:16px;margin-top:12px;border-radius:10px;border:1px solid #444;background:#1d2028;color:#fff}"
-  "button{background:#4f6bff;border:0;font-weight:600}.w{background:#5d4037;padding:10px;border-radius:8px}a{color:#8ab4f8}</style>";
-
-static bool otaHasPartition() { return esp_ota_get_next_update_partition(NULL) != NULL; }
-
-static void otaDraw(const char *line, size_t done, size_t total) {
-  display.clearDisplay();
-  display.fillRect(0, 0, 128, 12, SSD1306_WHITE);
-  display.setTextColor(SSD1306_BLACK);
-  display.setTextSize(1);
-  display.setCursor(2, 2);
-  display.print("UPDATE FIRMWARE");
-  display.setTextColor(SSD1306_WHITE);
-  display.setCursor(0, 20);
-  display.print(line);
-  if (total > 0) {
-    display.drawRect(0, 34, 128, 10, SSD1306_WHITE);
-    display.fillRect(2, 36, (int)((uint64_t)124 * done / total), 6, SSD1306_WHITE);
-    char b[24];
-    snprintf(b, sizeof(b), "%u/%u KB", (unsigned)(done / 1024), (unsigned)(total / 1024));
-    display.setCursor(0, 47);
-    display.print(b);
-  } else if (done > 0) {
-    char b[24];
-    snprintf(b, sizeof(b), "%u KB", (unsigned)(done / 1024));
-    display.setCursor(0, 36);
-    display.print(b);
-  }
-  display.setCursor(0, 56);
-  display.print("Jangan dimatikan!");
-  display.display();
-}
-
-static String otaPage() {
-  String p = "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-             "<title>Update Firmware</title>" + String(FPSTR(OTA_STYLE)) + "</head><body><h2>Update Firmware (OTA)</h2>"
-             "<p>Versi sekarang: <b>v" FW_VERSION "</b></p>";
-  if (!otaHasPartition())
-    p += "<div class=\"w\">Partisi OTA tidak ada. Pakai partitions.csv (2 slot aplikasi) lalu flash lewat USB sekali.</div>";
-  p += "<h3>Unggah file .bin</h3>"
-       "<p>Arduino IDE: Sketch &rarr; Export Compiled Binary, pakai file <i>.ino.bin</i> (bukan bootloader/partitions/merged).</p>"
-       "<form method=\"POST\" action=\"/update\" enctype=\"multipart/form-data\">"
-       "<input type=\"file\" name=\"fw\" accept=\".bin\" required><button type=\"submit\">Unggah &amp; Update</button></form>"
-       "<h3>Dari GitHub</h3><p>Unduh <i>firmware/firmware.bin</i> dari repo EspFirm (butuh internet di WiFi ESP32).</p>"
-       "<button onclick=\"gh()\">Ambil dari GitHub</button><p id=\"m\"></p>"
-       "<script>function gh(){var m=document.getElementById('m');m.textContent='Mengunduh... lihat layar OLED, jangan dimatikan';"
-       "fetch('/otagithub').then(function(r){return r.text()}).then(function(t){m.textContent=t})"
-       ".catch(function(){m.textContent='Koneksi terputus (jika layar OLED restart = berhasil)'})}</script>"
-       "</body></html>";
-  return p;
-}
-
-// Unduh firmware.bin dari GitHub langsung ke partisi OTA (tanpa disimpan di LittleFS).
-static bool otaFromGithub(String &err) {
-  if (WiFi.status() != WL_CONNECTED) { err = "WiFi belum terhubung"; return false; }
-  const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-  if (!part) { err = "Partisi OTA tidak ada"; return false; }
-  uint32_t lb = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), fh = ESP.getFreeHeap();
-  Serial.printf("[OTA] heap free=%u largest=%u\n", (unsigned)fh, (unsigned)lb);
-  if (lb < 22000 || fh < 45000) { err = "Memori kurang (" + String(lb / 1024) + "K)"; return false; }
-
-  otaDraw("Menghubungi GitHub...", 0, 0);
-  WiFiClientSecure cl;
-  cl.setInsecure();
-  cl.setTimeout(12);
-  HTTPClient http;
-  http.setConnectTimeout(10000);
-  http.setTimeout(12000);
-  http.useHTTP10(true);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  if (!http.begin(cl, OTA_URL)) { err = "URL salah"; return false; }
-  int code = http.GET();
-  if (code != 200) { err = code > 0 ? ("HTTP " + String(code) + " (firmware.bin ada di repo?)") : String("Koneksi gagal"); http.end(); return false; }
-  int total = http.getSize();
-  if (total < 100000 || (uint32_t)total > part->size) { err = "Ukuran file aneh (" + String(total) + ")"; http.end(); return false; }
-  if (!Update.begin(total)) { err = String("Update.begin: ") + Update.errorString(); http.end(); return false; }
-
-  uint8_t *buf = (uint8_t *)malloc(1460);
-  if (!buf) { Update.abort(); http.end(); err = "Memori kurang"; return false; }
-  WiFiClient *st = http.getStreamPtr();
-  size_t got = 0;
-  unsigned long lastData = millis(), lastDraw = 0;
-  bool ok = true;
-  while (got < (size_t)total) {
-    int av = st->available();
-    if (av > 0) {
-      int n = st->readBytes(buf, av > 1460 ? 1460 : av);
-      if (n <= 0) { err = "Terputus"; ok = false; break; }
-      if (got == 0 && buf[0] != 0xE9) { err = "Bukan file firmware ESP32"; ok = false; break; }
-      if (Update.write(buf, n) != (size_t)n) { err = String("Tulis: ") + Update.errorString(); ok = false; break; }
-      got += n;
-      lastData = millis();
-    } else {
-      if (!st->connected()) break;
-      if (millis() - lastData > 15000) { err = "Timeout"; ok = false; break; }
-      delay(2);
-    }
-    if (millis() - lastDraw > 200) { lastDraw = millis(); otaDraw("Mengunduh...", got, total); }
-  }
-  free(buf);
-  http.end();
-  if (ok && got != (size_t)total) { err = "Terputus"; ok = false; }
-  if (!ok) { Update.abort(); return false; }
-  if (!Update.end(true)) { err = String("Selesai gagal: ") + Update.errorString(); return false; }
-  return true;
-}
-
-static void setupOtaRoutes() {
-  server.on("/version", HTTP_GET, []() { server.send(200, "text/plain", FW_VERSION); });
-  server.on("/update", HTTP_GET, []() {
-    server.sendHeader("Cache-Control", "no-store");
-    server.send(200, "text/html; charset=utf-8", otaPage());
-  });
-  server.on("/update", HTTP_POST, []() {            // dipanggil setelah semua berkas selesai diterima
-    bool ok = !Update.hasError();
-    server.sendHeader("Connection", "close");
-    server.send(200, "text/html; charset=utf-8",
-                String("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">") +
-                String(FPSTR(OTA_STYLE)) + "</head><body><h2>" + (ok ? "Update berhasil. ESP32 restart..." : "Update GAGAL") + "</h2>" +
-                (ok ? "" : "<p>Cek file .bin dan partisi OTA, lalu coba lagi.</p><a href=\"/update\">Coba lagi</a>") + "</body></html>");
-    if (ok) {
-      otaDraw("Selesai, restart...", 1, 1);
-      delay(1000);
-      ESP.restart();
-    } else {
-      otaDraw("GAGAL", 0, 0);
-      delay(1500);
-    }
-  }, []() {
-    HTTPUpload &up = server.upload();
-    static uint32_t lastOta = 0;
-    if (up.status == UPLOAD_FILE_START) {
-      Serial.printf("[OTA] Mulai: %s\n", up.filename.c_str());
-      otaDraw("Menerima file...", 0, 0);
-      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
-    } else if (up.status == UPLOAD_FILE_WRITE) {
-      if (Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);
-      if (millis() - lastOta > 300) { lastOta = millis(); otaDraw("Menulis flash...", Update.progress(), 0); }
-    } else if (up.status == UPLOAD_FILE_END) {
-      if (Update.end(true)) Serial.printf("[OTA] Berhasil: %u byte\n", (unsigned)up.totalSize);
-      else Update.printError(Serial);
-    } else if (up.status == UPLOAD_FILE_ABORTED) {
-      Update.abort();
-      Serial.println("[OTA] Dibatalkan");
-    }
-  });
-  server.on("/otagithub", HTTP_GET, []() {
-    String err;
-    bool ok = otaFromGithub(err);
-    server.send(200, "text/plain; charset=utf-8", ok ? String("Berhasil! ESP32 restart...") : ("Gagal: " + err));
-    if (ok) {
-      otaDraw("Selesai, restart...", 1, 1);
-      delay(1000);
-      ESP.restart();
-    } else {
-      Serial.println("[OTA] Gagal: " + err);
-      otaDraw(err.substring(0, 21).c_str(), 0, 0);
-      delay(2000);
-    }
-  });
-}
-
 void setupWebServer() {
-  setupOtaRoutes();
   server.on("/", HTTP_GET, []() {
     String page = FPSTR(DASH_STUB);
     page.replace("%U1%", DASH_URL);
@@ -2762,6 +3077,7 @@ void setupWebServer() {
     ESP.restart();
   });
   server.on("/status", HTTP_GET, handleWebStatus);
+  musicRoutes();                                  // /music, /music/list, /music/upload, ...
   server.on("/mode", HTTP_GET, handleWebMode);
   server.on("/auto", HTTP_GET, handleWebAuto);
   server.on("/weather", HTTP_GET, handleWebWeather);
