@@ -165,7 +165,28 @@ dd.mono{font:500 14px var(--mono)}
 .wl .row .btn{min-height:36px;padding:0 12px;font-size:13px}
 .wl .row .bt{display:flex;gap:8px}
 .pt .t small{font-variant-numeric:tabular-nums;font-size:15px;color:var(--ink);font-weight:550}
-@media(max-width:420px){.seg{gap:6px;padding:10px}.row{padding:12px 14px}}
+.sub{padding:13px 18px 5px;border-top:1px solid var(--ln);font-size:12px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--mu)}
+.mx+.sub{margin-top:4px}
+.mem{padding:14px 18px;border-top:1px solid var(--ln)}.mem:first-child{border-top:0}
+.mem .l{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:14px}
+.mem .l b{font-weight:600}.mem .l span{color:var(--mu);font-size:13px;font-variant-numeric:tabular-nums;text-align:right}
+.mt{height:9px;border-radius:99px;background:#dfe3ee;overflow:hidden;margin-top:8px}
+.mt i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ac),var(--ac2));transition:width .7s var(--ez)}
+.mt i.w{background:linear-gradient(90deg,#e0a030,#d9822b)}.mt i.d{background:linear-gradient(90deg,#d9534f,var(--bd))}
+.mem small{display:block;color:var(--mu);font-size:12.5px;margin-top:6px;line-height:1.4}
+.pmap{display:flex;height:26px;border-radius:10px;overflow:hidden;margin:16px 18px 8px;box-shadow:0 0 0 1px var(--ln);background:var(--tint)}
+.pmap i{display:block;min-width:3px;border-right:1px solid rgba(255,255,255,.7)}
+.pr{display:grid;grid-template-columns:12px 1fr auto;gap:10px;align-items:center;padding:9px 18px;border-top:1px solid var(--ln);font-size:14px}
+.pr:first-of-type{border-top:0}
+.pr i{width:12px;height:12px;border-radius:4px}
+.pr b{font-weight:600}.pr small{display:block;color:var(--mu);font-size:12px;font-variant-numeric:tabular-nums}
+.pr span{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.junk{padding:18px 18px 8px;text-align:center}
+.junk .gp{font-size:40px}
+.jl{margin:8px 18px 4px;padding:10px 12px;border-radius:12px;background:var(--tint);font:12px/1.5 var(--mono);color:var(--mu);overflow-wrap:anywhere}
+.jl:empty{display:none}
+.mx.four{grid-template-columns:repeat(2,1fr)}
+@media(max-width:420px){.seg{gap:6px;padding:10px}.row{padding:12px 14px}.mx b{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.sec{opacity:1}}
 </style>
 </head>
@@ -277,9 +298,36 @@ dd.mono{font:500 14px var(--mono)}
 <small style="color:var(--fa)">Maksimal 5 WiFi tersimpan; ESP32 memilih yang sinyalnya terkuat. Jika semuanya gagal, hotspot darurat menyala. Bisa juga lewat Serial Monitor: <span style="font-family:var(--mono)">WIFI:nama:sandi</span></small>
 </div></div></div></section>
 
-<section class="sec"><h2>Info perangkat</h2><div class="panel"><dl>
-<dt>Alamat IP</dt><dd class="mono" id="ip">--</dd><dt>Sinyal WiFi</dt><dd id="rssi">--</dd><dt>Status</dt><dd id="status">--</dd><dt>Mode sistem</dt><dd id="sysmode">--</dd><dt>Layar OLED</dt><dd id="oled">--</dd>
-</dl></div><p class="foot" id="foot"></p></section>
+<section class="sec"><h2>Perangkat</h2><div class="panel">
+<div class="mx"><div><small>Chip</small><b id="tChip">--</b></div><div><small>CPU</small><b id="tCpu">--</b></div><div><small>Suhu chip</small><b id="tTemp">--</b></div></div>
+<div class="mx" style="padding-top:0"><div><small>Menyala sejak</small><b id="tUp">--</b></div><div><small>RAM bebas</small><b id="tRam">--</b></div><div><small>Berkas bebas</small><b id="tFs">--</b></div></div>
+<div class="sub">Chip &amp; flash</div><dl>
+<dt>Model</dt><dd id="iModel">--</dd><dt>Revisi chip</dt><dd id="iRev">--</dd><dt>CPU</dt><dd id="iCpu">--</dd><dt>Flash chip</dt><dd id="iFlash">--</dd><dt>MAC</dt><dd class="mono" id="iMac">--</dd><dt>Restart terakhir</dt><dd id="iReset">--</dd>
+</dl>
+<div class="sub">Jaringan</div><dl>
+<dt>Status</dt><dd id="status">--</dd><dt>Nama WiFi</dt><dd id="iSsid">--</dd><dt>Alamat IP</dt><dd class="mono" id="ip">--</dd><dt>Gateway</dt><dd class="mono" id="iGw">--</dd><dt>Subnet</dt><dd class="mono" id="iMask">--</dd><dt>DNS</dt><dd class="mono" id="iDns">--</dd><dt>BSSID</dt><dd class="mono" id="iBssid">--</dd><dt>Kanal</dt><dd id="iCh">--</dd><dt>Sinyal WiFi</dt><dd id="rssi">--</dd><dt>WiFi tersimpan</dt><dd id="iSaved">--</dd><dt>AP darurat</dt><dd id="iAp">--</dd>
+</dl>
+<div class="sub">Sistem</div><dl>
+<dt>Mode sistem</dt><dd id="sysmode">--</dd><dt>Layar OLED</dt><dd id="oled">--</dd><dt>Jam tersinkron</dt><dd id="iTime">--</dd><dt>Animasi mata</dt><dd id="iEyes">--</dd><dt>Dikompilasi</dt><dd id="iBuild">--</dd><dt>ESP-IDF (SDK)</dt><dd class="mono" id="iSdk">--</dd><dt>Arduino core</dt><dd class="mono" id="iCore">--</dd><dt>Sisa stack</dt><dd id="iStack">--</dd>
+</dl>
+</div></section>
+
+<section class="sec"><h2>Memori &amp; penyimpanan</h2><div class="panel" id="memBox"><div class="pad"><small style="color:var(--fa)">Memuat...</small></div></div></section>
+
+<section class="sec"><h2>Peta flash</h2><div class="panel">
+<div class="pmap" id="pmap"></div>
+<div id="pList"></div>
+<div class="pad" style="border-top:1px solid var(--ln)"><small id="pNote" style="color:var(--mu)"></small></div>
+</div></section>
+
+<section class="sec"><h2>Pembersih</h2><div class="panel">
+<div class="junk"><div class="eb">Sampah terdeteksi</div><div class="gp" id="jkSize">--</div><small id="jkInfo" style="color:var(--mu)">Memindai...</small></div>
+<div class="jl" id="jkList"></div>
+<div class="row"><div class="t"><b>Berkas sampah &amp; sisa lama</b><small id="jkFiles">Semua berkas di flash selain animasi mata, termasuk sisa fitur musik.</small></div><input class="sw" type="checkbox" id="clFiles" role="switch" aria-label="Bersihkan berkas sampah" checked></div>
+<div class="row"><div class="t"><b>Cache data online</b><small id="jkCache">Cuaca, prakiraan, sholat, emas. Diambil lagi otomatis.</small></div><input class="sw" type="checkbox" id="clCache" role="switch" aria-label="Bersihkan cache online" checked></div>
+<div class="pad" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button type="button" class="btn" id="clScan"><svg class="i"><use href="#i-rf"/></svg>Pindai ulang</button><button type="button" class="btn primary" id="clGo">Bersihkan</button></div>
+<div class="pad" style="padding-top:0"><small style="color:var(--fa)">Yang tidak disentuh: animasi mata (eyegifs.bin), daftar WiFi, alarm, jadwal tidur, dan pengaturan lainnya.</small></div>
+</div><p class="foot" id="foot"></p></section>
 
 </div></main>
 
@@ -293,6 +341,8 @@ var $=function(i){return document.getElementById(i)},M=['Jam','Cuaca','Mata','In
 var demo=false,halted=false,fails=0,timer=null,dirty=false,lastW=null,lastF=null,prSig='',wlSig='',gDirty=false;
 var S={mode:2,auto:true,sleep:false,temp:29.4,humidity:78,feels:33.1,wind:11.2,desc:'Hujan ringan',last:'09:30',ip:'192.168.18.51',rssi:-58,alarm_en:true,alarm:'05:30',autoBright:true,brightness:220,systemMode:'WIFI_MODE',wifi:true,sleepWindow:'22:00-06:00',sleepEn:true,eyeMin:4,eyeMax:20};
 var F={autoMask:127,aqi:62,pm25:18,uv:7.2,fcValid:true,fcLast:'09:30',fc:[{d:'Kamis',dm:'29/10',c:'Hujan',hi:31,lo:24,p:80,uv:7.1},{d:'Jumat',dm:'30/10',c:'Berawan',hi:32,lo:24,p:40,uv:8},{d:'Sabtu',dm:'31/10',c:'Hujan',hi:30,lo:23,p:70,uv:6.4},{d:'Minggu',dm:'01/11',c:'Cerah',hi:33,lo:24,p:10,uv:9.1},{d:'Senin',dm:'02/11',c:'Mendung',hi:31,lo:24,p:50,uv:7}],pr:{on:true,mask:31,valid:true,next:2,t:['04:30','05:42','11:47','15:07','17:51','19:01']},gold:{valid:true,gram:2345678,open:2331000,xau:4120.5,fx:16420,adj:0,last:'09:30',h:[2331000,2333500,2330200,2336800,2340100,2338000,2342500,2345678]}};
+var SI={chip:{model:'ESP32-D0WD-V3',rev:301,cores:2,mhz:240,mac:'A4:CF:12:9B:3E:70',temp:51.4},flash:{size:4194304,mhz:40,mode:'DIO'},sys:{up:93720,reset:'POWERON (dicolok / tombol reset)',sdk:'v5.4.1-253-g4ae1ff1e56',core:'3.2.0',build:'Dec  3 2026 21:40:12',stackLoop:11840,stackOnline:5210,timeSync:true,eyes:14},app:{size:3145728,used:2007934},heap:{total:344000,free:121400,min:84200,block:73728},psram:{total:0,free:0},nvs:{total:630,used:118},fs:{total:917504,used:655360,eye:512000},wifi:{ok:true,ssid:'Rumah',bssid:'8C:3B:AD:11:22:33',ch:6,ip:'192.168.18.51',gw:'192.168.18.1',mask:'255.255.255.0',dns:'192.168.18.1',rssi:-58,saved:2,ap:false},parts:[{n:'nvs',t:'data',st:'nvs',a:36864,s:20480},{n:'otadata',t:'data',st:'ota',a:57344,s:8192},{n:'app0',t:'app',st:'ota_0',a:65536,s:3145728},{n:'spiffs',t:'data',st:'spiffs',a:3211264,s:917504},{n:'coredump',t:'data',st:'coredump',a:4128768,s:65536}]};
+var CS={files:4,dirs:1,bytes:143360,more:false,musicNvs:true,keys:17,fsFree:262144,list:[{p:'/music/lagu1.adp',s:61440},{p:'/music/lagu2.adp',s:81920},{p:'/music/up.tmp',s:0},{p:'/eyegifs.tmp',s:0}]};
 var W={list:['Rumah','Kantor'],cur:'Rumah',conn:true,ap:false,apName:'SmartDisplay-Setup',apPass:'smartdisplay',busy:false,res:'',max:5};
 function p2(n){return(n<10?'0':'')+n}
 function st(){var d=new Date();S.time=p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds());S.date=D[d.getDay()]+', '+p2(d.getDate())+' '+N[d.getMonth()]+' '+d.getFullYear();return S}
@@ -314,6 +364,8 @@ else if(r=='/wifis')b=JSON.stringify(W);
 else if(r=='/wifidel')W.list.splice(+q.get('i'),1);
 else if(r=='/wifiuse')b='TRYING:'+W.list[+q.get('i')];
 else if(r=='/setwifi'){b='TRYING:'+q.get('ssid');if(W.list.indexOf(q.get('ssid'))<0)W.list.unshift(q.get('ssid'))}
+else if(r=='/sysinfo'){SI.sys.up+=3;SI.heap.free=118000+Math.round(Math.random()*9000);SI.chip.temp=+(50+Math.random()*3).toFixed(1);b=JSON.stringify(SI)}
+else if(r=='/clean'){if(q.get('go')){b=JSON.stringify({ok:true,files:CS.files,bytes:CS.bytes,keys:CS.keys,fsFree:CS.fsFree+CS.bytes,heapFree:SI.heap.free});SI.fs.used-=CS.bytes;CS={files:0,dirs:0,bytes:0,more:false,musicNvs:false,keys:0,fsFree:CS.fsFree+CS.bytes,list:[]}}else b=JSON.stringify(CS)}
 return Promise.resolve({ok:true,text:function(){return Promise.resolve(b)},json:function(){return Promise.resolve(JSON.parse(b))}})}
 function get(p,ms){if(demo)return mock(p);var c=new AbortController(),t=setTimeout(function(){c.abort()},ms||4000);return fetch(p,{cache:'no-store',signal:c.signal}).then(function(r){clearTimeout(t);return r},function(e){clearTimeout(t);throw e})}
 function call(p,m){return get(p).then(function(r){if(!r.ok)throw 0;if(m)toast(m);return poll().then(function(){return r})}).catch(function(){toast('Perangkat tidak merespons','bad')})}
@@ -410,6 +462,46 @@ function et(){dirty=true;$('eyeSave').disabled=false;eh()}
 document.querySelectorAll('.stepper button').forEach(function(b){b.addEventListener('click',function(){var e=$(b.getAttribute('data-s'));e.value=Math.min(600,Math.max(1,(parseInt(e.value)||1)+(+b.getAttribute('data-d'))));et()})});
 $('eyeMin').addEventListener('input',et);$('eyeMax').addEventListener('input',et);
 $('eyeSave').addEventListener('click',function(){var v=ev();$('eyeMin').value=v[0];$('eyeMax').value=v[1];call('/eyes?min='+v[0]+'&max='+v[1],'Jeda animasi disimpan').then(function(){dirty=false;$('eyeSave').disabled=true})});
+function kb(n){n=+n||0;return n>=1048576?(n/1048576).toFixed(2).replace('.',',')+' MB':n>=1024?(n/1024).toFixed(n>=102400?0:1).replace('.',',')+' KB':n+' B'}
+function dur(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' hr '+h+' jam':h?h+' jam '+m+' mnt':m+' mnt '+(s%60)+' dtk'}
+function pc(u,t){return t>0?Math.min(100,Math.round(u*100/t)):0}
+function mem(t,u,tot,note,raw){var p=pc(u,tot);return'<div class="mem"><div class="l"><b>'+t+'</b><span>'+(raw?u+' / '+tot:kb(u)+' / '+kb(tot))+' &middot; '+p+'%</span></div><div class="mt"><i class="'+(p>90?'d':p>75?'w':'')+'" style="width:'+p+'%"></i></div>'+(note?'<small>'+note+'</small>':'')+'</div>'}
+function tx(i,v){var e=$(i);if(e)e.textContent=v}
+var PCOL={nvs:'#2fa38a',otadata:'#9aa6bd',ota_0:'#3a56d9',ota_1:'#7a6cf0',factory:'#3a56d9',spiffs:'#e0a030',fat:'#e0a030',coredump:'#c0546a',phy:'#9aa6bd'};
+function pcol(p){return PCOL[p.st]||PCOL[p.n]||(p.t=='app'?'#3a56d9':'#9aa6bd')}
+function renderSys(j){var c=j.chip||{},f=j.flash||{},s=j.sys||{},a=j.app||{},hp=j.heap||{},ps=j.psram||{},nv=j.nvs||{},fs=j.fs||{},w=j.wifi||{};SI=j;
+tx('tChip',(c.model||'--').replace(/^ESP32-/,'')+' r'+((c.rev|0)/100).toFixed(1));tx('tCpu',(c.cores||'-')+' inti · '+(c.mhz||'--')+' MHz');tx('tTemp',c.temp>-900?Math.round(c.temp)+' °C':'--');
+tx('tUp',dur(s.up|0));tx('tRam',kb(hp.free));tx('tFs',kb(Math.max(0,(fs.total|0)-(fs.used|0))));
+tx('iModel',c.model||'--');tx('iRev','v'+((c.rev|0)/100).toFixed(2)+' ('+(c.rev|0)+')');tx('iCpu',(c.cores||'-')+' inti, '+(c.mhz||'--')+' MHz');tx('iFlash',kb(f.size)+' · '+(f.mhz||'--')+' MHz · '+(f.mode||'?'));tx('iMac',c.mac||'--');tx('iReset',s.reset||'--');
+tx('iSsid',w.ok?w.ssid:'--');tx('iGw',w.ok?w.gw:'--');tx('iMask',w.ok?w.mask:'--');tx('iDns',w.ok?w.dns:'--');tx('iBssid',w.ok?w.bssid:'--');tx('iCh',w.ok?'Kanal '+w.ch:'--');tx('iSaved',(w.saved|0)+' dari 5');tx('iAp',w.ap?'Menyala':'Mati');
+tx('iTime',s.timeSync?'Ya (NTP)':'Belum');tx('iEyes',(s.eyes|0)+' animasi');tx('iBuild',s.build||'--');tx('iSdk',s.sdk||'--');tx('iCore',s.core||'--');tx('iStack',kb(s.stackLoop)+' (loop) · '+kb(s.stackOnline)+' (data online)');
+var h='';
+h+=mem('Program (sketch)',a.used|0,a.size|0,'Partisi program '+kb(a.size)+' &middot; sisa '+kb(Math.max(0,(a.size|0)-(a.used|0))));
+h+=mem('Berkas (LittleFS)',fs.used|0,fs.total|0,'Animasi mata '+kb(fs.eye)+' &middot; lainnya '+kb(Math.max(0,(fs.used|0)-(fs.eye|0)))+' &middot; sisa '+kb(Math.max(0,(fs.total|0)-(fs.used|0))));
+h+=mem('RAM (heap)',(hp.total|0)-(hp.free|0),hp.total|0,'Sisa '+kb(hp.free)+' &middot; terendah sejak menyala '+kb(hp.min)+' &middot; blok kosong terbesar '+kb(hp.block));
+h+=ps.total>0?mem('PSRAM',(ps.total|0)-(ps.free|0),ps.total|0,'Sisa '+kb(ps.free)):'<div class="mem"><div class="l"><b>PSRAM</b><span>Tidak ada</span></div></div>';
+h+=nv.total>0?mem('NVS (pengaturan &amp; cache)',nv.used|0,nv.total|0,(nv.used|0)+' dari '+(nv.total|0)+' entri terpakai',1):'';
+$('memBox').innerHTML=h;
+var ptt=(j.parts||[]).slice().sort(function(x,y){return x.a-y.a}),tot=f.size||0,seg=[],pos=0;
+ptt.forEach(function(p){if(p.a>pos)seg.push({n:pos==0?'Bootloader & tabel partisi':'Tidak terpakai',st:'',a:pos,s:p.a-pos,col:pos==0?'#6b7a99':'#e6e9f2'});seg.push({n:p.n,st:p.st,a:p.a,s:p.s,col:pcol(p),t:p.t});pos=p.a+p.s});
+if(tot>pos)seg.push({n:'Tidak terpakai',st:'',a:pos,s:tot-pos,col:'#e6e9f2'});
+if(tot>0&&seg.length){$('pmap').innerHTML=seg.map(function(g){return'<i title="'+esc(g.n)+' '+kb(g.s)+'" style="width:'+(g.s*100/tot).toFixed(2)+'%;background:'+g.col+'"></i>'}).join('');
+$('pList').innerHTML=seg.map(function(g){return'<div class="pr"><i style="background:'+g.col+'"></i><div><b>'+esc(g.n)+'</b><small>'+(g.st?esc((g.t=='app'?'app':'data')+' / '+g.st)+' · ':'')+'0x'+g.a.toString(16).toUpperCase()+'</small></div><span>'+kb(g.s)+'</span></div>'}).join('');
+$('pNote').textContent='Total flash '+kb(tot)+'. Ukuran partisi ditentukan saat compile (PartitionScheme / partitions.csv).'}}
+function loadSys(){if(halted)return Promise.resolve();return get('/sysinfo',6000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(renderSys).catch(function(){})}
+function renderClean(c){var n=c.files|0;tx('jkSize',kb(c.bytes));
+tx('jkInfo',n||c.keys||c.musicNvs?n+' berkas'+(c.dirs?' · '+c.dirs+' folder':'')+(c.more?' (lebih banyak lagi)':'')+' · '+(c.keys|0)+' kunci cache':'Flash sudah bersih');
+$('jkList').innerHTML=(c.list||[]).map(function(f){return esc(f.p)+' &mdash; '+kb(f.s)}).join('<br>');
+tx('jkFiles',(n?n+' berkas ('+kb(c.bytes)+')':'Tidak ada berkas sampah')+(c.dirs?' · '+c.dirs+' folder kosong':'')+(c.musicNvs?' · sisa fitur musik di NVS':'')+'. Animasi mata tidak dihapus.');
+tx('jkCache',(c.keys|0)+' kunci cache tersimpan (cuaca, prakiraan, sholat, emas). Diambil lagi otomatis.')}
+function scanClean(){if(halted)return Promise.resolve();return get('/clean',8000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(renderClean).catch(function(){tx('jkInfo','Tidak bisa memindai')})}
+function junkLocal(){try{['music_v1','mus_order'].forEach(function(k){localStorage.removeItem(k)})}catch(e){}}
+$('clScan').addEventListener('click',function(){var b=this;b.classList.add('spin');b.disabled=true;scanClean().then(loadSys).then(function(){b.classList.remove('spin');b.disabled=false})});
+$('clGo').addEventListener('click',function(){var f=$('clFiles').checked,c=$('clCache').checked,b=this;
+if(!f&&!c){toast('Pilih dulu yang mau dibersihkan','bad');return}
+ask('Bersihkan sekarang?',(f?'Semua berkas sampah di flash dihapus (animasi mata tetap aman). ':'')+(c?'Cache data online dihapus lalu diambil lagi otomatis. ':'')+'WiFi, alarm, dan pengaturan lain tidak disentuh.','Bersihkan').then(function(ok){if(!ok)return;
+b.classList.add('spin');b.disabled=true;
+get('/clean?go=1&files='+(f?1:0)+'&cache='+(c?1:0),20000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(r){junkLocal();toast('Bersih: '+r.files+' berkas ('+kb(r.bytes)+') · '+r.keys+' kunci cache · ruang bebas '+kb(r.fsFree));return scanClean().then(loadSys)}).catch(function(){toast('Pembersihan gagal / perangkat tidak merespons','bad')}).then(function(){b.classList.remove('spin');b.disabled=false})})});
 function halt(t,x){halted=true;clearInterval(timer);$('conn').className='pill off';$('connTxt').textContent=t;$('banTitle').textContent=t;$('banText').textContent=x;$('banBtn').hidden=!demo;$('banner').hidden=false;window.scrollTo(0,0)}
 $('banBtn').addEventListener('click',function(){halted=false;$('banner').hidden=true;start()});
 $('navBtn').addEventListener('click',function(){ask('Mulai MotoNav?','ESP32 pindah ke mode Bluetooth dan dashboard ini terputus. Kembali lewat perintah dari aplikasi MotoNav.','Mulai').then(function(ok){if(!ok)return;get('/switchnav').then(function(){halt('MotoNav aktif','ESP32 dalam mode navigasi Bluetooth. Dashboard terputus sampai kembali ke mode WiFi.')},function(){toast('Perangkat tidak merespons','bad')})})});
@@ -429,7 +521,7 @@ function start(){poll();clearInterval(timer);timer=setInterval(function(){if(!ha
 document.querySelectorAll('.sec').forEach(function(s,i){s.style.setProperty('--n',i)});
 fetch('/status',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(){demo=false}).catch(function(){demo=true}).then(function(){
 if(demo)$('foot').textContent='Mode pratinjau: data contoh, belum terhubung ke ESP32.';
-pr();start();loadFeat();loadWifis();setInterval(function(){if(!document.hidden)loadFeat()},30000);setInterval(function(){if(!document.hidden)loadWifis()},20000);document.body.classList.add('go')});
+pr();junkLocal();start();loadFeat();loadWifis();loadSys();scanClean();setInterval(function(){if(!document.hidden)loadSys()},5000);setInterval(function(){if(!document.hidden)scanClean()},60000);setInterval(function(){if(!document.hidden)loadFeat()},30000);setInterval(function(){if(!document.hidden)loadWifis()},20000);document.body.classList.add('go')});
 })();
 </script>
 </body>
