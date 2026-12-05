@@ -635,34 +635,64 @@ TaskHandle_t onlineTaskHandle = nullptr;
 // /sysinfo : chip, flash, partisi, program, RAM, PSRAM, NVS, LittleFS, WiFi, uptime, suhu (dibaca dashboard tiap beberapa detik)
 // /clean   : tanpa parameter = PINDAI sampah (tidak menghapus apa pun)
 //            ?go=1&files=1&cache=1 = HAPUS. files = semua berkas LittleFS selain animasi mata (eyegifs.bin) + sisa fitur lama
-//            (folder /music, berkas .tmp, namespace NVS "music"); cache = data online yang tersimpan di NVS (cuaca,
+//            (folder /music, berkas .tmp, namespace NVS "music"); format=1 = FORMAT TOTAL LittleFS (hapus semuanya termasuk animasi
+//            mata, lalu setup awal mengunduh ulang); cache = data online yang tersimpan di NVS (cuaca,
 //            prakiraan, sholat, emas) -> diambil lagi otomatis oleh ESP32.
-#define CLEAN_MAX  48
-#define CLEAN_DIR  0xFFFFFFFFUL
 static const char *const CLEAN_KEYS[] = { "w_temp", "w_humid", "w_feels", "w_wind", "w_desc", "w_last", "w_valid", "fcBlob",
                                           "prT", "prYmd", "prEp", "goldRaw", "goldOpen", "goldY", "goldL", "goldX", "goldFx" };
 #define CLEAN_KEYS_N (sizeof(CLEAN_KEYS) / sizeof(CLEAN_KEYS[0]))
 
-// Kumpulkan semua berkas/folder (kecuali eyegifs.bin) secara rekursif. Folder dicatat SEBELUM isinya (hapus dari belakang).
-static int cleanCollect(const String &dir, String *paths, uint32_t *sizes, int maxN, int n) {
+// Hapus SATU berkas/folder sampah (semua kecuali eyegifs.bin). Dipanggil berulang sampai bersih; tanpa daftar di RAM.
+// return: 1 = ada yang terhapus, 0 = tidak ada lagi, -1 = gagal menghapus (entri itu dilewati di putaran berikutnya)
+static int cleanStep(const String &dir, uint32_t &bytes, int &nfiles, int &skipLeft) {
   File d = LittleFS.open(dir);
-  if (!d || !d.isDirectory()) return n;
+  if (!d || !d.isDirectory()) return 0;
   File f = d.openNextFile();
-  while (f && n < maxN) {
+  while (f) {
     String p = String(f.path());
+    if (p.length() && p[0] != '/') p = "/" + p;
     bool isDir = f.isDirectory();
     uint32_t sz = (uint32_t)f.size();
     f.close();
-    if (p.length() && p[0] != '/') p = "/" + p;
     if (p != EYE_BIN_PATH) {
-      paths[n] = p;
-      sizes[n] = isDir ? CLEAN_DIR : sz;
-      n++;
-      if (isDir) n = cleanCollect(p, paths, sizes, maxN, n);
+      if (isDir) {
+        int r = cleanStep(p, bytes, nfiles, skipLeft);
+        if (r != 0) return r;
+        if (LittleFS.rmdir(p)) return 1;                 // folder sudah kosong -> hapus
+      } else if (skipLeft > 0) {
+        skipLeft--;
+      } else if (LittleFS.remove(p)) {
+        bytes += sz; nfiles++;
+        return 1;
+      } else {
+        return -1;
+      }
     }
     f = d.openNextFile();
   }
-  return n;
+  return 0;
+}
+
+// Pindai saja (tidak menghapus): hitung berkas/folder sampah + contoh nama
+static void cleanScanDir(const String &dir, uint32_t &bytes, int &nfiles, int &ndirs, String &list, int &listN) {
+  File d = LittleFS.open(dir);
+  if (!d || !d.isDirectory()) return;
+  File f = d.openNextFile();
+  while (f) {
+    String p = String(f.path());
+    if (p.length() && p[0] != '/') p = "/" + p;
+    bool isDir = f.isDirectory();
+    uint32_t sz = (uint32_t)f.size();
+    f.close();
+    if (p != EYE_BIN_PATH) {
+      if (isDir) { ndirs++; cleanScanDir(p, bytes, nfiles, ndirs, list, listN); }
+      else {
+        bytes += sz; nfiles++;
+        if (listN < 10) { if (listN) list += ","; list += "{\"p\":\"" + jsonEscape(p) + "\",\"s\":" + String(sz) + "}"; listN++; }
+      }
+    }
+    f = d.openNextFile();
+  }
 }
 
 static bool cleanMusicNvs() {                      // sisa fitur musik lama di NVS?
@@ -680,21 +710,33 @@ static int cleanCacheKeys() {                      // jumlah kunci cache online 
 
 void handleClean() {
   uint32_t fsTotal = eyeFsOk ? LittleFS.totalBytes() : 0;
+  uint32_t eyeB = 0;
+  if (eyeFsOk) { File ef = LittleFS.open(EYE_BIN_PATH, "r"); if (ef) { eyeB = (uint32_t)ef.size(); ef.close(); } }
+
+  if (server.hasArg("format")) {                   // FORMAT TOTAL: hapus semua isi LittleFS (termasuk animasi mata), lalu setup awal
+    prefs.putBool("fmtfs", true);                  // diformat saat boot, sebelum LittleFS dipakai
+    prefs.putBool("setupDone", false);
+    prefs.putBool("eyeSkip", false);
+    eyeReady = false;
+    if (eyeFile) eyeFile.close();
+    server.send(200, "text/plain", "OK");
+    delay(400);
+    ESP.restart();
+    return;
+  }
+
   if (server.hasArg("go")) {
     bool wantFiles = server.arg("files") == "1", wantCache = server.arg("cache") == "1";
     uint32_t bytes = 0;
     int nfiles = 0, nkeys = 0;
     if (wantFiles && eyeFsOk) {
-      for (int round = 0; round < 20; round++) {  // ulangi sampai bersih (daftar dibatasi CLEAN_MAX per putaran)
-        String paths[CLEAN_MAX];
-        uint32_t sizes[CLEAN_MAX];
-        int n = cleanCollect("/", paths, sizes, CLEAN_MAX, 0), done = 0;
-        if (n == 0) break;
-        for (int i = n - 1; i >= 0; i--) {
-          if (sizes[i] == CLEAN_DIR) { if (LittleFS.rmdir(paths[i])) done++; }
-          else if (LittleFS.remove(paths[i])) { bytes += sizes[i]; nfiles++; done++; }
-        }
-        if (!done) break;
+      int skip = 0;
+      for (int guard = 0; guard < 500; guard++) {  // satu langkah = satu berkas; ulangi sampai bersih
+        int skipLeft = skip;
+        int r = cleanStep("/", bytes, nfiles, skipLeft);
+        if (r == 1) continue;
+        if (r == 0) break;
+        skip++;                                    // gagal hapus -> lewati entri itu
       }
       if (cleanMusicNvs()) { Preferences mp; if (mp.begin("music", false)) { mp.clear(); mp.end(); nkeys += 3; } }
     }
@@ -703,27 +745,22 @@ void handleClean() {
     }
     uint32_t used = eyeFsOk ? LittleFS.usedBytes() : 0;
     String j = "{\"ok\":true,\"files\":" + String(nfiles) + ",\"bytes\":" + String(bytes) + ",\"keys\":" + String(nkeys) +
-               ",\"fsFree\":" + String(fsTotal > used ? fsTotal - used : 0) + ",\"heapFree\":" + String(ESP.getFreeHeap()) + "}";
+               ",\"fsFree\":" + String(fsTotal > used ? fsTotal - used : 0) + ",\"used\":" + String(used) + ",\"eye\":" + String(eyeB) +
+               ",\"heapFree\":" + String(ESP.getFreeHeap()) + "}";
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", j);
     return;
   }
-  String paths[CLEAN_MAX];
-  uint32_t sizes[CLEAN_MAX];
-  int n = eyeFsOk ? cleanCollect("/", paths, sizes, CLEAN_MAX, 0) : 0;
+
   uint32_t bytes = 0;
-  int nfiles = 0, ndirs = 0;
+  int nfiles = 0, ndirs = 0, listN = 0;
   String list;
-  for (int i = 0; i < n; i++) {
-    if (sizes[i] == CLEAN_DIR) { ndirs++; continue; }
-    bytes += sizes[i];
-    if (nfiles < 10) { if (list.length()) list += ","; list += "{\"p\":\"" + jsonEscape(paths[i]) + "\",\"s\":" + String(sizes[i]) + "}"; }
-    nfiles++;
-  }
+  if (eyeFsOk) cleanScanDir("/", bytes, nfiles, ndirs, list, listN);
   uint32_t used = eyeFsOk ? LittleFS.usedBytes() : 0;
-  String j = "{\"files\":" + String(nfiles) + ",\"dirs\":" + String(ndirs) + ",\"bytes\":" + String(bytes) + ",\"more\":" + String(n >= CLEAN_MAX ? "true" : "false") +
+  String j = "{\"files\":" + String(nfiles) + ",\"dirs\":" + String(ndirs) + ",\"bytes\":" + String(bytes) +
              ",\"musicNvs\":" + String(cleanMusicNvs() ? "true" : "false") + ",\"keys\":" + String(cleanCacheKeys()) +
-             ",\"fsFree\":" + String(fsTotal > used ? fsTotal - used : 0) + ",\"list\":[" + list + "]}";
+             ",\"fsFree\":" + String(fsTotal > used ? fsTotal - used : 0) + ",\"used\":" + String(used) + ",\"eye\":" + String(eyeB) +
+             ",\"total\":" + String(fsTotal) + ",\"list\":[" + list + "]}";
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", j);
 }
@@ -865,6 +902,12 @@ void setup() {
   loadPrefs();
   loadWeatherFromPrefs();
   eyeFsOk = LittleFS.begin(true);          // true = format otomatis bila belum pernah dipakai
+  if (prefs.getBool("fmtfs", false)) {      // permintaan FORMAT TOTAL dari dashboard (Pembersih)
+    prefs.remove("fmtfs");
+    if (eyeFsOk) LittleFS.end();
+    LittleFS.format();
+    eyeFsOk = LittleFS.begin(true);
+  }
   if (eyeFsOk) eyeLoadTable();
 
   bootScreen("Booting ESP32...", "Mohon tunggu");
