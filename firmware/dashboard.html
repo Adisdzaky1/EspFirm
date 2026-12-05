@@ -323,10 +323,12 @@ dd.mono{font:500 14px var(--mono)}
 <section class="sec"><h2>Pembersih</h2><div class="panel">
 <div class="junk"><div class="eb">Sampah terdeteksi</div><div class="gp" id="jkSize">--</div><small id="jkInfo" style="color:var(--mu)">Memindai...</small></div>
 <div class="jl" id="jkList"></div>
+<div class="banner" id="jkHint" hidden style="margin:10px 14px 0;border-radius:14px"><svg class="i"><use href="#i-info"/></svg><div><b id="jkHintT"></b><span id="jkHintX"></span></div></div>
 <div class="row"><div class="t"><b>Berkas sampah &amp; sisa lama</b><small id="jkFiles">Semua berkas di flash selain animasi mata, termasuk sisa fitur musik.</small></div><input class="sw" type="checkbox" id="clFiles" role="switch" aria-label="Bersihkan berkas sampah" checked></div>
 <div class="row"><div class="t"><b>Cache data online</b><small id="jkCache">Cuaca, prakiraan, sholat, emas. Diambil lagi otomatis.</small></div><input class="sw" type="checkbox" id="clCache" role="switch" aria-label="Bersihkan cache online" checked></div>
 <div class="pad" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button type="button" class="btn" id="clScan"><svg class="i"><use href="#i-rf"/></svg>Pindai ulang</button><button type="button" class="btn primary" id="clGo">Bersihkan</button></div>
-<div class="pad" style="padding-top:0"><small style="color:var(--fa)">Yang tidak disentuh: animasi mata (eyegifs.bin), daftar WiFi, alarm, jadwal tidur, dan pengaturan lainnya.</small></div>
+<div class="row"><div class="t"><b>Format total LittleFS</b><small>Jalan terakhir kalau masih penuh setelah dibersihkan: mengosongkan seluruh flash berkas (animasi mata ikut terhapus dan diunduh ulang lewat setup awal).</small></div><button type="button" class="btn" id="clFmt" style="color:var(--bd)">Format</button></div>
+<div class="pad" style="padding-top:0"><small style="color:var(--fa)">Yang tidak disentuh oleh tombol Bersihkan: animasi mata (eyegifs.bin), daftar WiFi, alarm, jadwal tidur, dan pengaturan lainnya.</small></div>
 </div><p class="foot" id="foot"></p></section>
 
 </div></main>
@@ -342,7 +344,7 @@ var demo=false,halted=false,fails=0,timer=null,dirty=false,lastW=null,lastF=null
 var S={mode:2,auto:true,sleep:false,temp:29.4,humidity:78,feels:33.1,wind:11.2,desc:'Hujan ringan',last:'09:30',ip:'192.168.18.51',rssi:-58,alarm_en:true,alarm:'05:30',autoBright:true,brightness:220,systemMode:'WIFI_MODE',wifi:true,sleepWindow:'22:00-06:00',sleepEn:true,eyeMin:4,eyeMax:20};
 var F={autoMask:127,aqi:62,pm25:18,uv:7.2,fcValid:true,fcLast:'09:30',fc:[{d:'Kamis',dm:'29/10',c:'Hujan',hi:31,lo:24,p:80,uv:7.1},{d:'Jumat',dm:'30/10',c:'Berawan',hi:32,lo:24,p:40,uv:8},{d:'Sabtu',dm:'31/10',c:'Hujan',hi:30,lo:23,p:70,uv:6.4},{d:'Minggu',dm:'01/11',c:'Cerah',hi:33,lo:24,p:10,uv:9.1},{d:'Senin',dm:'02/11',c:'Mendung',hi:31,lo:24,p:50,uv:7}],pr:{on:true,mask:31,valid:true,next:2,t:['04:30','05:42','11:47','15:07','17:51','19:01']},gold:{valid:true,gram:2345678,open:2331000,xau:4120.5,fx:16420,adj:0,last:'09:30',h:[2331000,2333500,2330200,2336800,2340100,2338000,2342500,2345678]}};
 var SI={chip:{model:'ESP32-D0WD-V3',rev:301,cores:2,mhz:240,mac:'A4:CF:12:9B:3E:70',temp:51.4},flash:{size:4194304,mhz:40,mode:'DIO'},sys:{up:93720,reset:'POWERON (dicolok / tombol reset)',sdk:'v5.4.1-253-g4ae1ff1e56',core:'3.2.0',build:'Dec  3 2026 21:40:12',stackLoop:11840,stackOnline:5210,timeSync:true,eyes:14},app:{size:3145728,used:2007934},heap:{total:344000,free:121400,min:84200,block:73728},psram:{total:0,free:0},nvs:{total:630,used:118},fs:{total:917504,used:655360,eye:512000},wifi:{ok:true,ssid:'Rumah',bssid:'8C:3B:AD:11:22:33',ch:6,ip:'192.168.18.51',gw:'192.168.18.1',mask:'255.255.255.0',dns:'192.168.18.1',rssi:-58,saved:2,ap:false},parts:[{n:'nvs',t:'data',st:'nvs',a:36864,s:20480},{n:'otadata',t:'data',st:'ota',a:57344,s:8192},{n:'app0',t:'app',st:'ota_0',a:65536,s:3145728},{n:'spiffs',t:'data',st:'spiffs',a:3211264,s:917504},{n:'coredump',t:'data',st:'coredump',a:4128768,s:65536}]};
-var CS={files:4,dirs:1,bytes:143360,more:false,musicNvs:true,keys:17,fsFree:262144,list:[{p:'/music/lagu1.adp',s:61440},{p:'/music/lagu2.adp',s:81920},{p:'/music/up.tmp',s:0},{p:'/eyegifs.tmp',s:0}]};
+var CS={files:4,dirs:1,bytes:143360,total:917504,used:655360,eye:512000,musicNvs:true,keys:17,fsFree:262144,list:[{p:'/music/lagu1.adp',s:61440},{p:'/music/lagu2.adp',s:81920},{p:'/music/up.tmp',s:0},{p:'/eyegifs.tmp',s:0}]};
 var W={list:['Rumah','Kantor'],cur:'Rumah',conn:true,ap:false,apName:'SmartDisplay-Setup',apPass:'smartdisplay',busy:false,res:'',max:5};
 function p2(n){return(n<10?'0':'')+n}
 function st(){var d=new Date();S.time=p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds());S.date=D[d.getDay()]+', '+p2(d.getDate())+' '+N[d.getMonth()]+' '+d.getFullYear();return S}
@@ -365,7 +367,7 @@ else if(r=='/wifidel')W.list.splice(+q.get('i'),1);
 else if(r=='/wifiuse')b='TRYING:'+W.list[+q.get('i')];
 else if(r=='/setwifi'){b='TRYING:'+q.get('ssid');if(W.list.indexOf(q.get('ssid'))<0)W.list.unshift(q.get('ssid'))}
 else if(r=='/sysinfo'){SI.sys.up+=3;SI.heap.free=118000+Math.round(Math.random()*9000);SI.chip.temp=+(50+Math.random()*3).toFixed(1);b=JSON.stringify(SI)}
-else if(r=='/clean'){if(q.get('go')){b=JSON.stringify({ok:true,files:CS.files,bytes:CS.bytes,keys:CS.keys,fsFree:CS.fsFree+CS.bytes,heapFree:SI.heap.free});SI.fs.used-=CS.bytes;CS={files:0,dirs:0,bytes:0,more:false,musicNvs:false,keys:0,fsFree:CS.fsFree+CS.bytes,list:[]}}else b=JSON.stringify(CS)}
+else if(r=='/clean'){if(q.get('format')){}else if(q.get('go')){var fr=CS.fsFree+CS.bytes;b=JSON.stringify({ok:true,files:CS.files,bytes:CS.bytes,keys:CS.keys,fsFree:fr,used:CS.total-fr,eye:CS.eye});SI.fs.used-=CS.bytes;CS={files:0,dirs:0,bytes:0,total:CS.total,used:CS.total-fr,eye:CS.eye,musicNvs:false,keys:0,fsFree:fr,list:[]}}else b=JSON.stringify(CS)}
 return Promise.resolve({ok:true,text:function(){return Promise.resolve(b)},json:function(){return Promise.resolve(JSON.parse(b))}})}
 function get(p,ms){if(demo)return mock(p);var c=new AbortController(),t=setTimeout(function(){c.abort()},ms||4000);return fetch(p,{cache:'no-store',signal:c.signal}).then(function(r){clearTimeout(t);return r},function(e){clearTimeout(t);throw e})}
 function call(p,m){return get(p).then(function(r){if(!r.ok)throw 0;if(m)toast(m);return poll().then(function(){return r})}).catch(function(){toast('Perangkat tidak merespons','bad')})}
@@ -493,7 +495,11 @@ function renderClean(c){var n=c.files|0;tx('jkSize',kb(c.bytes));
 tx('jkInfo',n||c.keys||c.musicNvs?n+' berkas'+(c.dirs?' · '+c.dirs+' folder':'')+(c.more?' (lebih banyak lagi)':'')+' · '+(c.keys|0)+' kunci cache':'Flash sudah bersih');
 $('jkList').innerHTML=(c.list||[]).map(function(f){return esc(f.p)+' &mdash; '+kb(f.s)}).join('<br>');
 tx('jkFiles',(n?n+' berkas ('+kb(c.bytes)+')':'Tidak ada berkas sampah')+(c.dirs?' · '+c.dirs+' folder kosong':'')+(c.musicNvs?' · sisa fitur musik di NVS':'')+'. Animasi mata tidak dihapus.');
-tx('jkCache',(c.keys|0)+' kunci cache tersimpan (cuaca, prakiraan, sholat, emas). Diambil lagi otomatis.')}
+tx('jkCache',(c.keys|0)+' kunci cache tersimpan (cuaca, prakiraan, sholat, emas). Diambil lagi otomatis.');hint(c)}
+function hint(c){var t=c.total|0,u=c.used|0,hid=Math.max(0,u-(c.eye|0)-(c.bytes|0)),full=t>0&&(t-u)<t*0.05,box=$('jkHint');
+if(full&&hid>65536){box.hidden=false;tx('jkHintT','LittleFS penuh, sebagian tidak terlihat sebagai berkas');tx('jkHintX','Animasi mata '+kb(c.eye)+', sampah terlihat '+kb(c.bytes)+', sisanya ±'+kb(hid)+' terpakai blok/metadata sistem berkas. Bila Bersihkan tidak mengosongkannya, pakai Format total di bawah.')}
+else if(full){box.hidden=false;tx('jkHintT','LittleFS hampir penuh');tx('jkHintX','Tekan Bersihkan untuk membuang '+kb(c.bytes)+' sampah.')}
+else box.hidden=true}
 function scanClean(){if(halted)return Promise.resolve();return get('/clean',8000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(renderClean).catch(function(){tx('jkInfo','Tidak bisa memindai')})}
 function junkLocal(){try{['music_v1','mus_order'].forEach(function(k){localStorage.removeItem(k)})}catch(e){}}
 $('clScan').addEventListener('click',function(){var b=this;b.classList.add('spin');b.disabled=true;scanClean().then(loadSys).then(function(){b.classList.remove('spin');b.disabled=false})});
@@ -502,6 +508,7 @@ if(!f&&!c){toast('Pilih dulu yang mau dibersihkan','bad');return}
 ask('Bersihkan sekarang?',(f?'Semua berkas sampah di flash dihapus (animasi mata tetap aman). ':'')+(c?'Cache data online dihapus lalu diambil lagi otomatis. ':'')+'WiFi, alarm, dan pengaturan lain tidak disentuh.','Bersihkan').then(function(ok){if(!ok)return;
 b.classList.add('spin');b.disabled=true;
 get('/clean?go=1&files='+(f?1:0)+'&cache='+(c?1:0),20000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(r){junkLocal();toast('Bersih: '+r.files+' berkas ('+kb(r.bytes)+') · '+r.keys+' kunci cache · ruang bebas '+kb(r.fsFree));return scanClean().then(loadSys)}).catch(function(){toast('Pembersihan gagal / perangkat tidak merespons','bad')}).then(function(){b.classList.remove('spin');b.disabled=false})})});
+$('clFmt').addEventListener('click',function(){ask('Format total LittleFS?','Seluruh isi flash berkas dikosongkan, termasuk animasi mata. ESP32 restart lalu setup awal mengunduh ulang animasi dari GitHub (butuh WiFi). WiFi dan pengaturan lain tetap aman.','Format').then(function(ok){if(!ok)return;get('/clean?format=1').then(function(r){if(!r.ok){toast('Gagal memulai format','bad');return}junkLocal();halt('Format ulang','ESP32 restart, memformat flash berkas, lalu mengunduh ulang animasi mata. Muat ulang halaman ini setelah layar OLED menampilkan Selesai.')},function(){toast('Perangkat tidak merespons','bad')})})});
 function halt(t,x){halted=true;clearInterval(timer);$('conn').className='pill off';$('connTxt').textContent=t;$('banTitle').textContent=t;$('banText').textContent=x;$('banBtn').hidden=!demo;$('banner').hidden=false;window.scrollTo(0,0)}
 $('banBtn').addEventListener('click',function(){halted=false;$('banner').hidden=true;start()});
 $('navBtn').addEventListener('click',function(){ask('Mulai MotoNav?','ESP32 pindah ke mode Bluetooth dan dashboard ini terputus. Kembali lewat perintah dari aplikasi MotoNav.','Mulai').then(function(ok){if(!ok)return;get('/switchnav').then(function(){halt('MotoNav aktif','ESP32 dalam mode navigasi Bluetooth. Dashboard terputus sampai kembali ke mode WiFi.')},function(){toast('Perangkat tidak merespons','bad')})})});
