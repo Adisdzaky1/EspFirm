@@ -31,8 +31,8 @@ const int AP_MAX_CLIENT = 6;
 const int PIN_RESET     = 0;            // tombol BOOT
 
 // Subnet hotspot harus BEDA dari subnet router (misal router 192.168.1.x)
-IPAddress AP_IP(192, 168, 50, 1);
-IPAddress AP_GW(192, 168, 50, 1);
+IPAddress AP_IP(192, 168, 50, 71);
+IPAddress AP_GW(192, 168, 50, 71);
 IPAddress AP_MASK(255, 255, 255, 0);
 // =========================================================================
 
