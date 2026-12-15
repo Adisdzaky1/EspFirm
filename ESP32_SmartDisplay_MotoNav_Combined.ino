@@ -363,6 +363,8 @@ void setup() {
   loadConfig();
 
   WiFi.mode(WIFI_AP_STA);
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+esp_wifi_set_bandwidth(WIFI_IF_AP,  WIFI_BW_HT20);
   WiFi.setSleep(false);
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
   WiFi.setAutoReconnect(true);
