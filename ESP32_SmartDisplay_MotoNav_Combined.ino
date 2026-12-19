@@ -33,6 +33,11 @@
 #include <LittleFS.h>            // animasi mata (eyegifs.bin) disimpan di sini, bukan di flash program
 #include <esp_ota_ops.h>          // info partisi program (monitor penyimpanan)
 #include <esp_timer.h>
+#include <esp_wifi.h>                // repeater WiFi (STA + AP + NAT)
+#include <esp_netif.h>
+#include <lwip/lwip_napt.h>
+#include <lwip/tcpip.h>
+#include <dhcpserver/dhcpserver.h>
 #include <esp_partition.h>
 #include <nvs_flash.h>
 
@@ -399,6 +404,8 @@ const unsigned long AP_FALLBACK_MS = 60000;  // WiFi putus selama ini -> AP daru
 String wifiLastResult = "";                  // "ok:<ssid>" / "fail:<ssid>" (hasil validasi WiFi terakhir)
 unsigned long wifiDownSince = 0;
 uint8_t wifiRetryCount = 0;
+bool repEnabled = false, repRunning = false;     // repeater WiFi (lihat blok REPEATER)
+String repSsid, repPass, repAdmin;
 bool staInitDone = false;                    // sync NTP / cuaca / web sudah dijalankan untuk koneksi ini
 
 // ── Prakiraan cuaca 5 hari + UV + kualitas udara (Open-Meteo, tanpa API key) ──
@@ -709,6 +716,7 @@ static int cleanCacheKeys() {                      // jumlah kunci cache online 
 }
 
 void handleClean() {
+  if (!apGuard()) return;
   uint32_t fsTotal = eyeFsOk ? LittleFS.totalBytes() : 0;
   uint32_t eyeB = 0;
   if (eyeFsOk) { File ef = LittleFS.open(EYE_BIN_PATH, "r"); if (ef) { eyeB = (uint32_t)ef.size(); ef.close(); } }
@@ -768,6 +776,7 @@ void handleClean() {
 // ── RESET PABRIK: hapus SEMUA data (NVS: WiFi, alarm, cache, skor, kunci Bluetooth; LittleFS: animasi mata) lalu restart
 //    seperti perangkat baru (tanpa WiFi -> AP darurat + setup awal yang mengunduh ulang animasi mata).
 void handleFactoryReset() {
+  if (!apGuard()) return;
   if (server.arg("confirm") != "1") { server.send(400, "text/plain", "Butuh konfirmasi"); return; }
   server.send(200, "text/plain", "OK");
   delay(300);
@@ -793,6 +802,157 @@ void handleFactoryReset() {
   LittleFS.format();                                         // seluruh LittleFS
   delay(300);
   ESP.restart();
+}
+
+// ═══════════════════════════════════════════════════════════
+// REPEATER WIFI (STA + AP + NAT)  — diatur dari dashboard (/repeater)
+// ═══════════════════════════════════════════════════════════
+// Saat WiFi rumah tersambung dan repeater diaktifkan, ESP32 memancarkan hotspot sendiri dan meneruskan internet (NAT).
+// Dashboard tetap bisa dibuka dari hotspot, tetapi fitur berbahaya (reset, bersihkan, ganti WiFi, dll.) dari hotspot
+// ditolak kecuali memasukkan sandi admin (user "admin"); sandi admin kosong = diblokir total.
+// Tahan tombol BOOT (GPIO 0) 5 detik = reset pengaturan repeater saja.
+#define REP_DEF_SSID    "WiFi-Repeater"
+#define REP_MAX_CLIENT  6
+#define REP_PIN_RESET   0
+
+IPAddress repApIp(192, 168, 50, 21);              // subnet hotspot harus BEDA dari subnet router (otomatis dipindah bila bentrok)
+const IPAddress REP_MASK(255, 255, 255, 0);
+
+void repLoad() {
+  repEnabled = prefs.getBool("rep_on", false);
+  repSsid    = prefs.getString("rep_ssid", REP_DEF_SSID);
+  repPass    = prefs.getString("rep_pass", "");
+  repAdmin   = prefs.getString("rep_adm", "");
+  pinMode(REP_PIN_RESET, INPUT_PULLUP);
+}
+static void repSave() {
+  prefs.putBool("rep_on", repEnabled);
+  prefs.putString("rep_ssid", repSsid);
+  prefs.putString("rep_pass", repPass);
+  prefs.putString("rep_adm", repAdmin);
+}
+
+// Subnet hotspot TIDAK BOLEH sama dengan subnet router; kalau bentrok, pindah ke subnet lain.
+static void repPickSubnet() {
+  uint32_t sta = (uint32_t)WiFi.localIP(), staMask = (uint32_t)WiFi.subnetMask(), apMask = (uint32_t)REP_MASK;
+  IPAddress cand[] = { repApIp, IPAddress(192, 168, 50, 1), IPAddress(10, 50, 50, 1), IPAddress(172, 16, 50, 1), IPAddress(192, 168, 77, 1) };
+  for (size_t i = 0; i < sizeof(cand) / sizeof(cand[0]); i++) {
+    uint32_t a = (uint32_t)cand[i];
+    if (((sta & apMask) == (a & apMask)) || ((sta & staMask) == (a & staMask))) continue;
+    if (a != (uint32_t)repApIp) { repApIp = cand[i]; Serial.printf("[REP] Subnet bentrok, hotspot dipindah ke %s\n", repApIp.toString().c_str()); }
+    WiFi.softAPConfig(repApIp, repApIp, REP_MASK);
+    return;
+  }
+  Serial.println("[REP] Peringatan: semua subnet kandidat bentrok dengan router");
+}
+
+static void repEnableNat() {
+  esp_netif_t *apNetif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+  if (!apNetif) { Serial.println("[REP] Gagal ambil netif AP"); return; }
+  esp_netif_dns_info_t dns;                        // klien hotspot memakai DNS dari router
+  dns.ip.type = ESP_IPADDR_TYPE_V4;
+  dns.ip.u_addr.ip4.addr = (uint32_t)WiFi.dnsIP(0);
+  if (dns.ip.u_addr.ip4.addr == 0) dns.ip.u_addr.ip4.addr = (uint32_t)IPAddress(8, 8, 8, 8);
+  esp_netif_dhcps_stop(apNetif);
+  esp_netif_set_dns_info(apNetif, ESP_NETIF_DNS_MAIN, &dns);
+  uint8_t offerDns = OFFER_DNS;
+  esp_netif_dhcps_option(apNetif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offerDns, sizeof(offerDns));
+  esp_netif_dhcps_start(apNetif);
+  LOCK_TCPIP_CORE();                               // wajib: ip_napt_enable() mengatur timer lwIP
+  ip_napt_enable((uint32_t)repApIp, 1);
+  UNLOCK_TCPIP_CORE();
+}
+
+void repStart() {
+  if (!repEnabled || repRunning || repPass.length() < 8 || WiFi.status() != WL_CONNECTED) return;
+  WiFi.mode(WIFI_AP_STA);
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+  esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+  WiFi.setSleep(false);
+  WiFi.softAPConfig(repApIp, repApIp, REP_MASK);
+  WiFi.softAP(repSsid.c_str(), repPass.c_str(), WiFi.channel(), 0, REP_MAX_CLIENT);   // kanal AP harus sama dengan STA
+  repPickSubnet();
+  repEnableNat();
+  repRunning = true;
+  Serial.printf("[REP] Repeater aktif: '%s' di %s (kanal %d, heap=%u)\n", repSsid.c_str(), WiFi.softAPIP().toString().c_str(),
+                WiFi.channel(), (unsigned)ESP.getFreeHeap());
+}
+
+void repStop() {                                   // dipanggil sebelum AP darurat menggantikan hotspot
+  if (!repRunning) return;
+  LOCK_TCPIP_CORE();
+  ip_napt_enable((uint32_t)repApIp, 0);
+  UNLOCK_TCPIP_CORE();
+  repRunning = false;
+  WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), REP_MASK);   // IP bawaan AP darurat
+  Serial.println("[REP] Repeater dihentikan");
+}
+
+void repTick() {                                   // dipanggil loop() saat WiFi tersambung
+  if (!repEnabled || repRunning || apActive) return;
+  static uint32_t last = 0;
+  if (millis() - last < 2000) return;
+  last = millis();
+  repStart();
+}
+
+void repButtonTick() {                             // tahan BOOT 5 detik = reset pengaturan repeater
+  static uint32_t t0 = 0;
+  if (digitalRead(REP_PIN_RESET) == LOW) {
+    if (!t0) t0 = millis();
+    else if (millis() - t0 > 5000) {
+      repEnabled = false; repSsid = REP_DEF_SSID; repPass = ""; repAdmin = "";
+      repSave();
+      bootScreen("Repeater direset", "Restart...");
+      delay(800);
+      ESP.restart();
+    }
+  } else t0 = 0;
+}
+
+// Permintaan dari klien hotspot repeater ditolak untuk fitur berbahaya, kecuali sandi admin benar.
+bool apGuard() {
+  if (!repRunning) return true;
+  IPAddress rip = server.client().remoteIP();
+  uint32_t m = (uint32_t)REP_MASK;
+  if (((uint32_t)rip & m) != ((uint32_t)WiFi.softAPIP() & m)) return true;     // bukan dari hotspot
+  if (repAdmin.length() == 0) { server.send(403, "text/plain", "Diblokir: fitur ini hanya bisa dari jaringan rumah"); return false; }
+  if (!server.authenticate("admin", repAdmin.c_str())) { server.requestAuthentication(); return false; }
+  return true;
+}
+
+void handleRepeater() {
+  bool up = (WiFi.status() == WL_CONNECTED);
+  String j = "{\"on\":" + String(repEnabled ? "true" : "false") + ",\"ssid\":\"" + jsonEscape(repSsid) + "\",\"hasPass\":" +
+             String(repPass.length() >= 8 ? "true" : "false") + ",\"hasAdm\":" + String(repAdmin.length() ? "true" : "false") +
+             ",\"running\":" + String(repRunning ? "true" : "false") + ",\"clients\":" + String(repRunning ? WiFi.softAPgetStationNum() : 0) +
+             ",\"apIp\":\"" + (repRunning ? WiFi.softAPIP().toString() : String("")) + "\",\"upSsid\":\"" + (up ? jsonEscape(WiFi.SSID()) : String("")) +
+             "\",\"upIp\":\"" + (up ? WiFi.localIP().toString() : String("")) + "\",\"rssi\":" + String(up ? WiFi.RSSI() : -999) +
+             ",\"ch\":" + String(up ? WiFi.channel() : 0) + "}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", j);
+}
+
+void handleRepeaterSet() {
+  if (!apGuard()) return;
+  bool on = server.arg("on") == "1";
+  String ssid = server.arg("ssid"), pass = server.arg("pass"), adm = server.arg("adm"), err;
+  ssid.trim();
+  if (ssid.length() < 1 || ssid.length() > 32) err = "Nama hotspot harus 1-32 karakter.";
+  else if (WiFi.status() == WL_CONNECTED && ssid == WiFi.SSID()) err = "Nama hotspot harus berbeda dari nama WiFi sumber.";
+  else if (pass.length() > 0 && (pass.length() < 8 || pass.length() > 63)) err = "Sandi hotspot harus 8-63 karakter.";
+  else if (on && pass.length() == 0 && repPass.length() < 8) err = "Isi sandi hotspot (minimal 8 karakter) sebelum mengaktifkan.";
+  else if (adm.length() > 0 && adm.length() < 4) err = "Sandi admin minimal 4 karakter.";
+  if (err.length()) { server.send(400, "text/plain", err); return; }
+  repEnabled = on;
+  repSsid = ssid;
+  if (pass.length()) repPass = pass;
+  if (adm.length()) repAdmin = adm;
+  if (server.arg("clearadm") == "1") repAdmin = "";
+  repSave();
+  server.send(200, "application/json", "{\"ok\":true}");
+  delay(600);
+  ESP.restart();                                   // terapkan bersih (hemat RAM, hotspot & NAT dimulai dari awal)
 }
 
 static const char *partSubName(int t, int s) {
@@ -926,6 +1086,7 @@ void setup() {
   }
 
   prefs.begin("motonav", false);
+  repLoad();                               // pengaturan repeater WiFi
   gamePrefs.begin("games", false);
   hiDino = gamePrefs.getUInt("dino", 0);
   hiFlap = gamePrefs.getUInt("flap", 0);
@@ -1017,6 +1178,7 @@ void loop() {
     sysMaxLoop = 0;
   }
   updateBuzzerTask();
+  repButtonTick();                         // tahan BOOT 5 dtk = reset pengaturan repeater
   handleRuntimeSerial();
   updateTimeFromNTP();
   if (systemMode == WIFI_MODE) {
@@ -1098,6 +1260,7 @@ void loop() {
         wifiDownSince = 0;
         wifiRetryCount = 0;
         if (apActive) stopEmergencyAP();
+        repTick();                        // nyalakan hotspot repeater bila diaktifkan
         if ((!webStarted || !staInitDone)) {
           Serial.println("[WIFI] Connected, starting web server");
           reqNtpSync = true;              // sinkron jam & cuaca dikerjakan task latar belakang
@@ -1772,6 +1935,7 @@ void wifiListRemove(int idx) {
 
 void startEmergencyAP(bool show) {
   if (apActive) return;
+  repStop();                          // hotspot repeater diganti AP darurat
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(AP_SSID, AP_PASS);
   apActive = true;
@@ -2486,6 +2650,7 @@ void enterNavMode() {
   dismissPrayerAlert();
   stopWebServer();
   apActive = false;
+  repRunning = false;                // WiFi dimatikan -> hotspot repeater ikut mati
   staInitDone = false;
   if (WiFi.getMode() != WIFI_OFF) {
     WiFi.disconnect(true, true);
@@ -2661,6 +2826,7 @@ void handleWebBeep() {
 }
 
 void handleWebSwitchNav() {
+  if (!apGuard()) return;
   server.send(200, "text/plain", "Switching to NAV_MODE");
   delay(100);
   switchToNavMode();
@@ -2774,6 +2940,7 @@ void handleWebGold() {
 }
 
 void handleWebWifis() {
+  if (!apGuard()) return;
   DynamicJsonDocument doc(1024);
   JsonArray list = doc.createNestedArray("list");
   for (int i = 0; i < wifiListN; i++) list.add(wifiListSsid[i]);
@@ -2791,6 +2958,7 @@ void handleWebWifis() {
 }
 
 void handleWebWifiDel() {
+  if (!apGuard()) return;
   int i = server.arg("i").toInt();
   if (!server.hasArg("i") || i < 0 || i >= wifiListN) {
     server.send(400, "text/plain", "Indeks salah");
@@ -2801,6 +2969,7 @@ void handleWebWifiDel() {
 }
 
 void handleWebWifiUse() {
+  if (!apGuard()) return;
   int i = server.arg("i").toInt();
   if (!server.hasArg("i") || i < 0 || i >= wifiListN) {
     server.send(400, "text/plain", "Indeks salah");
@@ -2818,6 +2987,7 @@ void handleWebWifiUse() {
 
 
 void handleWebDeepSleep() {
+  if (!apGuard()) return;
   if (!requestDeepSleep()) {
     server.send(409, "text/plain", "Deep sleep tidak bisa diaktifkan sekarang");
     return;
@@ -2834,6 +3004,7 @@ void setupWebServer() {
     server.send(200, "text/html; charset=utf-8", page);
   });
   server.on("/setupreset", HTTP_GET, []() {       // setup ulang: hapus animasi mata, restart ke layar setup awal
+    if (!apGuard()) return;
     prefs.putBool("setupDone", false);
     prefs.putBool("eyeSkip", false);
     eyeReady = false;
@@ -2846,7 +3017,9 @@ void setupWebServer() {
   server.on("/status", HTTP_GET, handleWebStatus);
   server.on("/sysinfo", HTTP_GET, handleSysInfo);   // info perangkat lengkap untuk dashboard
   server.on("/clean", HTTP_GET, handleClean);       // pindai / bersihkan sampah
-  server.on("/factoryreset", HTTP_GET, handleFactoryReset);   // reset pabrik (hapus semua data)
+  server.on("/factoryreset", HTTP_GET, handleFactoryReset);
+  server.on("/repeater", HTTP_GET, handleRepeater);          // status repeater
+  server.on("/repeater/set", HTTP_GET, handleRepeaterSet);   // simpan pengaturan repeater lalu restart   // reset pabrik (hapus semua data)
   server.on("/mode", HTTP_GET, handleWebMode);
   server.on("/auto", HTTP_GET, handleWebAuto);
   server.on("/weather", HTTP_GET, handleWebWeather);
@@ -2869,6 +3042,7 @@ void setupWebServer() {
   server.on("/wifiuse", HTTP_GET, handleWebWifiUse);
   // Ganti WiFi via web – pakai sistem validasi (try before save)
   server.on("/setwifi", HTTP_GET, []() {
+    if (!apGuard()) return;
     String ssid = server.arg("ssid");
     String pass = server.arg("pass");
     ssid.trim(); pass.trim();
@@ -4920,6 +5094,7 @@ void enterDeepSleepMode() {
   WiFi.mode(WIFI_OFF);
   wifiStarted = false;
   apActive = false;                  // AP darurat ikut mati
+  repRunning = false;                // hotspot repeater ikut mati
   staInitDone = false;
 
   deepSleepPrevCpuMhz = getCpuFrequencyMhz();
