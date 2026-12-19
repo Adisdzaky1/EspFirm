@@ -299,6 +299,21 @@ dd.mono{font:500 14px var(--mono)}
 <small style="color:var(--fa)">Maksimal 5 WiFi tersimpan; ESP32 memilih yang sinyalnya terkuat. Jika semuanya gagal, hotspot darurat menyala. Bisa juga lewat Serial Monitor: <span style="font-family:var(--mono)">WIFI:nama:sandi</span></small>
 </div></div></div></section>
 
+<section class="sec"><h2>Repeater WiFi</h2><div class="panel">
+<div class="row"><div class="t"><b>Status</b><small id="rpStat">Memuat…</small></div></div>
+<div class="row"><div class="t"><b>Klien terhubung</b><small id="rpCli">-</small></div></div>
+<div class="row"><div class="t"><b>Alamat hotspot</b><small id="rpIp" style="font-family:var(--mono)">-</small></div></div>
+<div class="row"><div class="t"><b>Aktifkan repeater</b><small>ESP32 memancarkan hotspot sendiri dan meneruskan internet dari WiFi rumah.</small></div><input class="sw" type="checkbox" id="rpOn" role="switch" aria-label="Aktifkan repeater"></div>
+<div class="pad" style="border-top:1px solid var(--ln)"><div style="display:grid;gap:10px">
+<input class="field" id="rpSsid" type="text" maxlength="32" placeholder="Nama hotspot repeater" autocomplete="off" autocapitalize="off" aria-label="Nama hotspot repeater">
+<div class="pw"><input class="field" id="rpPass" type="password" maxlength="63" placeholder="Sandi hotspot (min 8 karakter)" autocomplete="new-password" aria-label="Sandi hotspot"><button type="button" id="rpPw">Tampilkan</button></div>
+<input class="field" id="rpAdm" type="password" maxlength="32" placeholder="Sandi admin dashboard dari hotspot (opsional)" autocomplete="new-password" aria-label="Sandi admin">
+<button type="button" class="btn ink block" id="rpSave">Simpan &amp; restart</button>
+<div class="msg" id="rpMsg" role="status"></div>
+<small style="color:var(--fa)">Kosongkan kolom sandi jika tidak ingin mengubahnya. Repeater memakai RAM tambahan, pantau kartu RAM. Pengguna hotspot tidak bisa memakai fitur berbahaya (reset, pembersih, ganti WiFi, ganti mode) kecuali memasukkan sandi admin (user: <span style="font-family:var(--mono)">admin</span>); jika sandi admin kosong, fitur itu diblokir total. Tahan tombol BOOT 5 detik untuk mereset pengaturan repeater.</small>
+<small id="rpAdmInfo" style="color:var(--fa)"></small>
+</div></div></div></section>
+
 <section class="sec"><h2>Perangkat</h2><div class="panel">
 <div class="mx"><div><small>Chip</small><b id="tChip">--</b></div><div><small>CPU</small><b id="tCpu">--</b></div><div><small>Suhu chip</small><b id="tTemp">--</b></div></div>
 <div class="mx" style="padding-top:0"><div><small>Menyala sejak</small><b id="tUp">--</b></div><div><small>RAM bebas</small><b id="tRam">--</b></div><div><small>Berkas bebas</small><b id="tFs">--</b></div></div>
@@ -368,6 +383,8 @@ else if(r=='/wifidel')W.list.splice(+q.get('i'),1);
 else if(r=='/wifiuse')b='TRYING:'+W.list[+q.get('i')];
 else if(r=='/setwifi'){b='TRYING:'+q.get('ssid');if(W.list.indexOf(q.get('ssid'))<0)W.list.unshift(q.get('ssid'))}
 else if(r=='/factoryreset'){}
+else if(r=='/repeater'){b=JSON.stringify({on:true,ssid:'WiFi-Repeater',hasPass:true,hasAdm:false,running:true,clients:2,apIp:'192.168.50.21',upSsid:'Rumah',upIp:'192.168.1.20',rssi:-58,ch:6})}
+else if(r.indexOf('/repeater/set')==0){b='{"ok":true}'}
 else if(r=='/sysinfo'){SI.sys.up+=3;SI.heap.free=118000+Math.round(Math.random()*9000);SI.chip.temp=+(50+Math.random()*3).toFixed(1);b=JSON.stringify(SI)}
 else if(r=='/clean'){if(q.get('format')){}else if(q.get('go')){var fr=CS.fsFree+CS.bytes;b=JSON.stringify({ok:true,files:CS.files,bytes:CS.bytes,keys:CS.keys,fsFree:fr,used:CS.total-fr,eye:CS.eye});SI.fs.used-=CS.bytes;CS={files:0,dirs:0,bytes:0,total:CS.total,used:CS.total-fr,eye:CS.eye,musicNvs:false,keys:0,fsFree:fr,list:[]}}else b=JSON.stringify(CS)}
 return Promise.resolve({ok:true,text:function(){return Promise.resolve(b)},json:function(){return Promise.resolve(JSON.parse(b))}})}
@@ -492,6 +509,23 @@ if(tot>pos)seg.push({n:'Tidak terpakai',st:'',a:pos,s:tot-pos,col:'#e6e9f2'});
 if(tot>0&&seg.length){$('pmap').innerHTML=seg.map(function(g){return'<i title="'+esc(g.n)+' '+kb(g.s)+'" style="width:'+(g.s*100/tot).toFixed(2)+'%;background:'+g.col+'"></i>'}).join('');
 $('pList').innerHTML=seg.map(function(g){return'<div class="pr"><i style="background:'+g.col+'"></i><div><b>'+esc(g.n)+'</b><small>'+(g.st?esc((g.t=='app'?'app':'data')+' / '+g.st)+' · ':'')+'0x'+g.a.toString(16).toUpperCase()+'</small></div><span>'+kb(g.s)+'</span></div>'}).join('');
 $('pNote').textContent='Total flash '+kb(tot)+'. Ukuran partisi ditentukan saat compile (PartitionScheme / partitions.csv).'}}
+var rpData=null;
+function loadRep(){if(halted)return Promise.resolve();return get('/repeater',5000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){rpData=d;
+$('rpStat').textContent=d.running?'Aktif: "'+d.ssid+'" (kanal '+d.ch+')':(d.on?(d.upSsid?'Menunggu hotspot menyala…':'Menunggu WiFi rumah tersambung'):'Nonaktif');
+$('rpCli').textContent=d.running?d.clients+' perangkat':'-';$('rpIp').textContent=d.running?d.apIp:'-';
+if(document.activeElement!==$('rpSsid')&&!$('rpSsid').dataset.t)$('rpSsid').value=d.ssid;
+if(!$('rpOn').dataset.t)$('rpOn').checked=!!d.on;
+$('rpAdmInfo').textContent=(d.hasPass?'Sandi hotspot sudah tersimpan. ':'Sandi hotspot belum diatur. ')+(d.hasAdm?'Sandi admin sudah diatur.':'Sandi admin belum diatur (fitur berbahaya dari hotspot diblokir).')}).catch(function(){})}
+['rpSsid','rpOn'].forEach(function(i){$(i).addEventListener('input',function(){this.dataset.t=1})});
+$('rpPw').addEventListener('click',function(){var f=$('rpPass'),h=f.type==='password';f.type=h?'text':'password';this.textContent=h?'Sembunyikan':'Tampilkan'});
+$('rpSave').addEventListener('click',function(){var on=$('rpOn').checked,ssid=$('rpSsid').value.trim(),pass=$('rpPass').value,adm=$('rpAdm').value,m=$('rpMsg');m.className='msg';
+function bad(t){m.textContent=t;m.className='msg bad show'}
+if(!ssid||ssid.length>32)return bad('Nama hotspot harus 1-32 karakter.');
+if(pass&&(pass.length<8||pass.length>63))return bad('Sandi hotspot harus 8-63 karakter.');
+if(on&&!pass&&!(rpData&&rpData.hasPass))return bad('Isi sandi hotspot (minimal 8 karakter) sebelum mengaktifkan.');
+if(adm&&adm.length<4)return bad('Sandi admin minimal 4 karakter.');
+ask('Simpan & restart?','Pengaturan repeater disimpan lalu ESP32 restart (sekitar 15 detik). Dashboard terputus sebentar. Jika kamu membuka dashboard lewat hotspot repeater, sambungkan ulang HP-mu.','Simpan').then(function(ok){if(!ok)return;
+get('/repeater/set?on='+(on?1:0)+'&ssid='+encodeURIComponent(ssid)+'&pass='+encodeURIComponent(pass)+'&adm='+encodeURIComponent(adm),8000).then(function(r){if(!r.ok){r.text().then(function(t){bad(t||'Gagal menyimpan')});return}halt('Repeater disimpan','ESP32 restart untuk menerapkan pengaturan. Tunggu sekitar 15 detik lalu muat ulang halaman ini.')},function(){bad('Perangkat tidak merespons')})})});
 function loadSys(){if(halted)return Promise.resolve();return get('/sysinfo',6000).then(function(r){if(!r.ok)throw 0;return r.json()}).then(renderSys).catch(function(){})}
 function renderClean(c){var n=c.files|0;tx('jkSize',kb(c.bytes));
 tx('jkInfo',n||c.keys||c.musicNvs?n+' berkas'+(c.dirs?' · '+c.dirs+' folder':'')+(c.more?' (lebih banyak lagi)':'')+' · '+(c.keys|0)+' kunci cache':'Flash sudah bersih');
@@ -531,7 +565,7 @@ function start(){poll();clearInterval(timer);timer=setInterval(function(){if(!ha
 document.querySelectorAll('.sec').forEach(function(s,i){s.style.setProperty('--n',i)});
 fetch('/status',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(){demo=false}).catch(function(){demo=true}).then(function(){
 if(demo)$('foot').textContent='Mode pratinjau: data contoh, belum terhubung ke ESP32.';
-pr();junkLocal();start();loadFeat();loadWifis();loadSys();scanClean();setInterval(function(){if(!document.hidden)loadSys()},5000);setInterval(function(){if(!document.hidden)scanClean()},60000);setInterval(function(){if(!document.hidden)loadFeat()},30000);setInterval(function(){if(!document.hidden)loadWifis()},20000);document.body.classList.add('go')});
+pr();junkLocal();start();loadFeat();loadWifis();loadSys();loadRep();scanClean();setInterval(function(){if(!document.hidden)loadRep()},10000);setInterval(function(){if(!document.hidden)loadSys()},5000);setInterval(function(){if(!document.hidden)scanClean()},60000);setInterval(function(){if(!document.hidden)loadFeat()},30000);setInterval(function(){if(!document.hidden)loadWifis()},20000);document.body.classList.add('go')});
 })();
 </script>
 </body>
