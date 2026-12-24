@@ -20,6 +20,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <WiFi.h>
+#include <esp_gatts_api.h>
 #include <BLEDevice.h>         // BLE UART (pengganti BluetoothSerial)
 #include <BLEServer.h>
 #include <BLEUtils.h>
