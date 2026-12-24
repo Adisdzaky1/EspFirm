@@ -20,7 +20,6 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <WiFi.h>
-#include <esp_gatts_api.h>
 #include <BLEDevice.h>         // BLE UART (pengganti BluetoothSerial)
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -189,7 +188,8 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
   // callback stack BLE (jalan di task BT)
   void onConnect(BLEServer *)    { connected = true; }
   void onDisconnect(BLEServer *) { connected = false; mtu = 23; if (started) BLEDevice::startAdvertising(); }
-  void onMtuChanged(BLEServer *, esp_ble_gatts_cb_param_t *param) { mtu = param->mtu.mtu; }
+  // MTU callback sengaja tidak digunakan agar kompatibel lintas versi ESP32 Arduino Core.
+  // Gunakan ATT MTU default (23 byte), sehingga payload notifikasi maksimal 20 byte.
   void onWrite(BLECharacteristic *c) {
     const uint8_t *d = c->getData();
     size_t n = c->getLength();
