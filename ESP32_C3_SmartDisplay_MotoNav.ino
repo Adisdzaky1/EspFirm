@@ -134,7 +134,6 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
     if (started) return true;
     rxHead = rxTail = 0;
     connected = false;
-    mtu = 23;
     BLEDevice::init(name);
     server = BLEDevice::createServer();
     server->setCallbacks(this);
@@ -168,8 +167,7 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
   }
   size_t write(const uint8_t *b, size_t n) {
     if (!started || !connected || !txChar) return 0;
-    size_t chunk = (mtu > 23) ? (size_t)(mtu - 3) : 20;
-    if (chunk > 180) chunk = 180;
+    const size_t chunk = 20;           // MTU bawaan BLE 23 - 3 byte header; aman untuk semua HP (balasan ke HP pendek-pendek)
     size_t sent = 0;
     while (sent < n && connected) {
       size_t m = (n - sent < chunk) ? (n - sent) : chunk;
@@ -186,11 +184,10 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
   size_t println(const char *s)   { size_t r = print(s); r += write((const uint8_t *)"\n", 1); return r; }
 
   // callback stack BLE (jalan di task BT)
-  void onConnect(BLEServer *)    { connected = true; }
-  void onDisconnect(BLEServer *) { connected = false; mtu = 23; if (started) BLEDevice::startAdvertising(); }
-  // MTU callback sengaja tidak digunakan agar kompatibel lintas versi ESP32 Arduino Core.
-  // Gunakan ATT MTU default (23 byte), sehingga payload notifikasi maksimal 20 byte.
-  void onWrite(BLECharacteristic *c) {
+  // "override" sengaja dipasang: kalau tanda tangan fungsi tidak cocok dengan versi core, kompilasi gagal (bukan diam-diam tidak jalan)
+  void onConnect(BLEServer *) override    { connected = true; }
+  void onDisconnect(BLEServer *) override { connected = false; if (started) BLEDevice::startAdvertising(); }
+  void onWrite(BLECharacteristic *c) override {
     const uint8_t *d = c->getData();
     size_t n = c->getLength();
     for (size_t i = 0; i < n; i++) {
@@ -206,7 +203,6 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
   volatile uint16_t rxHead = 0, rxTail = 0;   // 1 produsen (task BT) + 1 konsumen (loop): aman tanpa mutex
   uint8_t rxBuf[RX_SZ];
   volatile bool connected = false, started = false;
-  volatile uint16_t mtu = 23;
   BLEServer *server = nullptr;
   BLECharacteristic *txChar = nullptr;
 };
