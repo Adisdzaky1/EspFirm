@@ -1152,7 +1152,7 @@ void loop() {
       Serial.println("[WIFI] Credential baru valid, tersimpan: " + wifiTrySSID);
       bootScreen("WiFi Baru Sukses!", WiFi.localIP().toString());
       delay(1500);
-      if (SerialBT.stackUp()) { saveModeToPrefs(WIFI_MODE); delay(200); ESP.restart(); }   // lepas RAM BLE; setelah boot langsung WiFi mode
+      if (SerialBT.stackUp()) { systemMode = WIFI_MODE; saveModeToPrefs(WIFI_MODE); delay(200); ESP.restart(); }   // lepas RAM BLE; setelah boot langsung WiFi mode
       // Lanjut normal (web server akan restart di loop)
     } else if (millis() - wifiTryMs > WIFI_VALIDATE_MS) {
       // ── GAGAL: kembalikan credential lama ───
@@ -2581,6 +2581,7 @@ void enterWiFiMode() {
   }
 
   if (SerialBT.stackUp()) {              // BLE pernah menyala: restart bersih (lepas RAM BLE, hindari crash saat mematikan stack)
+    systemMode = WIFI_MODE;              // wajib dulu: saveSystemSettings() menulis ulang kunci "mode" dari systemMode
     saveModeToPrefs(WIFI_MODE);
     saveSystemSettings();
     Serial.println("[MODE] Restart bersih menuju WIFI_MODE");
