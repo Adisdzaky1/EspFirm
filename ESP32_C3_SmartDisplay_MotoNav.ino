@@ -133,6 +133,11 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
   bool begin(const char *name) {
     if (started) return true;
     rxHead = rxTail = 0;
+    if (stackReady) {                  // stack BLE sudah pernah dinyalakan di sesi ini: cukup beriklan lagi
+      started = true;
+      BLEDevice::startAdvertising();
+      return true;
+    }
     connected = false;
     BLEDevice::init(name);
     server = BLEDevice::createServer();
@@ -146,17 +151,20 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
     adv->addServiceUUID(NUS_SVC_UUID);
     adv->setScanResponse(true);
     BLEDevice::startAdvertising();
+    stackReady = true;
     started = true;
     return true;
   }
+  // end() sengaja TIDAK memanggil BLEDevice::deinit(): mematikan stack NimBLE saat HP masih tersambung
+  // (perintah SWITCH_MENU datang dari HP yang sedang tersambung) membuat C3 panic. Cukup berhenti beriklan;
+  // RAM BLE dilepas dengan restart bersih (lihat enterWiFiMode / validasi WiFi lewat BLE).
   void end() {
     if (!started) return;
     started = false;
-    connected = false;
-    BLEDevice::deinit(false);          // false = memori BT tidak dikunci permanen, jadi begin() bisa dipanggil lagi
-    server = nullptr;
-    txChar = nullptr;
+    BLEAdvertising *adv = BLEDevice::getAdvertising();
+    if (adv) adv->stop();
   }
+  bool stackUp() { return stackReady; }   // true = stack BLE sedang memakai RAM sampai restart
   bool hasClient() { return connected; }
   int available() { return (int)((rxHead - rxTail + RX_SZ) % RX_SZ); }
   int read() {
@@ -202,7 +210,7 @@ class BleSerial : public BLEServerCallbacks, public BLECharacteristicCallbacks {
   static const uint16_t RX_SZ = 512;
   volatile uint16_t rxHead = 0, rxTail = 0;   // 1 produsen (task BT) + 1 konsumen (loop): aman tanpa mutex
   uint8_t rxBuf[RX_SZ];
-  volatile bool connected = false, started = false;
+  volatile bool connected = false, started = false, stackReady = false;
   BLEServer *server = nullptr;
   BLECharacteristic *txChar = nullptr;
 };
@@ -1144,6 +1152,7 @@ void loop() {
       Serial.println("[WIFI] Credential baru valid, tersimpan: " + wifiTrySSID);
       bootScreen("WiFi Baru Sukses!", WiFi.localIP().toString());
       delay(1500);
+      if (SerialBT.stackUp()) { saveModeToPrefs(WIFI_MODE); delay(200); ESP.restart(); }   // lepas RAM BLE; setelah boot langsung WiFi mode
       // Lanjut normal (web server akan restart di loop)
     } else if (millis() - wifiTryMs > WIFI_VALIDATE_MS) {
       // ── GAGAL: kembalikan credential lama ───
@@ -2569,6 +2578,15 @@ void enterWiFiMode() {
     SerialBT.end();
     btEnabled = false;
     Serial.println("[BT] SerialBT stopped");
+  }
+
+  if (SerialBT.stackUp()) {              // BLE pernah menyala: restart bersih (lepas RAM BLE, hindari crash saat mematikan stack)
+    saveModeToPrefs(WIFI_MODE);
+    saveSystemSettings();
+    Serial.println("[MODE] Restart bersih menuju WIFI_MODE");
+    bootScreen("Mode WiFi", "Restart...");
+    delay(700);
+    ESP.restart();
   }
 
   delay(500);
